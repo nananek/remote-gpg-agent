@@ -65,9 +65,9 @@ export function decodePrefix(dataB64: string, maxBytes = 64 * 1024): DecodedPref
   };
 }
 
-/** 制御文字だけを '.' にする（改行とタブは残す）。 */
+/** 制御文字だけを '.' にする（改行とタブは残す）。bidi の上書きは見た目を偽装するので落とす。 */
 export function sanitizeText(s: string): string {
-  return s.replace(/[^\P{Cc}\t\n]/gu, '.');
+  return s.replace(/[^\P{Cc}\t\n]/gu, '.').replace(/[\u202A-\u202E\u2066-\u2069]/gu, '');
 }
 
 /** バイナリの識別用に先頭の数バイトを hex で出す。 */

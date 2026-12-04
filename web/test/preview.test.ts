@@ -6,6 +6,7 @@ import {
   isPackagePurpose,
   parseCommitObject,
   purposeTitle,
+  sanitizeText,
 } from '../src/preview';
 
 const encode = (s: string): string => b64(new TextEncoder().encode(s));
@@ -99,5 +100,16 @@ describe('decodePrefix', () => {
 
   it('hexPreview は先頭バイトを hex で出す', () => {
     expect(hexPreview(btoa('\x28\xb5\x2f\xfd'), 4)).toBe('28 b5 2f fd');
+  });
+});
+
+describe('sanitizeText', () => {
+  it('改行とタブは残し、他の制御文字は . にする', () => {
+    expect(sanitizeText('a\nb\tc\u0007d\u001b[31m')).toBe('a\nb\tc.d.[31m');
+  });
+
+  // bidi の上書きは表示順を入れ替えて、無害な文字列を別物に見せられる。
+  it('bidi の上書きは落とす', () => {
+    expect(sanitizeText('rm -rf / #\u202E\u2066safe')).toBe('rm -rf / #safe');
   });
 });

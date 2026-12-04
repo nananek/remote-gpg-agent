@@ -446,6 +446,7 @@ private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: I
             Spacer(Modifier.height(8.dp))
             Text(req.description, fontSize = 17.sp, lineHeight = 26.sp, color = Pwa.Text)
         }
+        PreviewBlock(req)
         if (req.mode != "digest") {
             Spacer(Modifier.height(12.dp))
             Warn("data モードの要求です。このアプリは未対応なので拒否してください。")
@@ -471,6 +472,63 @@ private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: I
         }
     }
 }
+
+/**
+ * 署名対象の中身を出す。Compose の Text は文字列をそのまま描くだけで HTML や
+ * マークアップを解釈しないが、制御文字と bidi の上書きは見た目を偽装できるので
+ * 落とす（PWA の sanitizeText と同じ扱い＋bidi）。長さも 4KB で切る。
+ */
+@Composable
+private fun PreviewBlock(req: PendingRequest) {
+    val body = remember(req.id, req.dataPreviewB64) {
+        if (req.dataPreviewB64.isEmpty()) "" else runCatching {
+            val raw = android.util.Base64.decode(req.dataPreviewB64, android.util.Base64.DEFAULT)
+            sanitizePreview(String(raw, 0, minOf(raw.size, 4096), Charsets.UTF_8))
+        }.getOrDefault("")
+    }
+    val hex = remember(req.id, req.digestB64) {
+        if (req.digestB64.isEmpty()) "" else runCatching {
+            android.util.Base64.decode(req.digestB64, android.util.Base64.DEFAULT)
+                .take(16).joinToString(" ") { "%02x".format(it) }
+        }.getOrDefault("")
+    }
+    if (req.preview.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Muted(sanitizePreview(req.preview))
+    }
+    if (req.textMode && body.isNotEmpty()) {
+        Spacer(Modifier.height(12.dp))
+        Surface(
+            color = Pwa.Bg,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, Pwa.Line),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                body,
+                color = Pwa.Text,
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 20,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(12.dp),
+            )
+        }
+        if (req.dataSize > 4096) {
+            Muted("… 先頭 4KB のみ（全文は PWA で確認できます / ${sizeLabel(req.dataSize)}）")
+        }
+    } else if (hex.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Muted("SHA-256 先頭: $hex …", mono = true)
+    }
+}
+
+private val controlChars = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]")
+private val bidiControls = Regex("[\\u202A-\\u202E\\u2066-\\u2069]")
+
+private fun sanitizePreview(s: String): String =
+    bidiControls.replace(controlChars.replace(s, "."), "")
 
 @Composable
 private fun rememberClockTick(): Instant {
