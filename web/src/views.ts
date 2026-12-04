@@ -184,6 +184,18 @@ function renderPackage(r: PendingRequest): string {
     </div>`;
 }
 
+function originHtml(r: PendingRequest): string {
+  if (!r.clientProcess && !r.clientUser && !r.clientArgv) return '';
+  const bits: string[] = [];
+  if (r.clientProcess) bits.push(`プロセス ${r.clientProcess}`);
+  if (r.clientUser) bits.push(`ユーザー ${r.clientUser}`);
+  const line = bits.length ? `<p class="meta">${escapeHtml(bits.join(' · '))}（クライアントの申告）</p>` : '';
+  const argv = r.clientArgv
+    ? `<details class="meta"><summary>実行内容</summary><pre class="preview hex">${escapeHtml(sanitizeText(r.clientArgv))}</pre></details>`
+    : '';
+  return line + argv;
+}
+
 function renderBody(r: PendingRequest): string {
   if (r.purpose === 'git-commit') {
     const commit = renderCommit(r);
@@ -278,6 +290,7 @@ export function renderApprove(params: {
           ${countdownHtml(r)}
         </div>
         <p class="meta">${escapeHtml(keyLabel)} · ${formatBytes(r.dataSize)} · sha256 ${escapeHtml(r.dataSha256.slice(0, 16))}…</p>
+        ${originHtml(r)}
         <p class="meta request-desc">${escapeHtml(r.description)}</p>
         ${r.mode === 'digest' && !(r.dataAvailable && r.dataSize <= 1 << 20)
           ? '<p class="meta warn">内容はこの端末に送られていません。ファイル名・サイズ・SHA-256 を確認して承認してください。</p>'

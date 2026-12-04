@@ -98,6 +98,8 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) {
 
 	row, err := store.CreateRequest(r.Context(), s.db, store.NewRequestInput{
 		Purpose: in.Purpose, Description: in.Description, ClientName: clientName(r),
+		ClientProcess: truncate(in.ClientProcess, 64), ClientUser: truncate(in.ClientUser, 64),
+		ClientArgv:     truncate(in.ClientArgv, 200),
 		KeyFingerprint: in.KeyFingerprint, Mode: mode,
 		DataB64: in.DataB64, DataSHA256: in.DataSHA256, DataSize: in.DataSize,
 		DigestB64: in.DigestB64, SigMetaB64: in.SigMetaB64, Preview: in.Preview,

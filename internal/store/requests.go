@@ -20,6 +20,9 @@ type Request struct {
 	Purpose        string `json:"purpose"`
 	Description    string `json:"description"`
 	ClientName     string `json:"clientName"`
+	ClientProcess  string `json:"clientProcess,omitempty"`
+	ClientUser     string `json:"clientUser,omitempty"`
+	ClientArgv     string `json:"clientArgv,omitempty"`
 	KeyFingerprint string `json:"keyFingerprint"`
 	Mode           string `json:"mode"`
 	DataSHA256     string `json:"dataSha256"`
@@ -40,6 +43,7 @@ type Request struct {
 
 type NewRequestInput struct {
 	Purpose, Description, ClientName, KeyFingerprint string
+	ClientProcess, ClientUser, ClientArgv            string
 	Mode                                             string
 	DataB64                                          string
 	DataSHA256                                       string
@@ -93,6 +97,7 @@ func CreateRequest(_ context.Context, s *Store, in NewRequestInput, ttl time.Dur
 	r := &Request{
 		ID: newID(), Purpose: in.Purpose, Description: in.Description,
 		ClientName: in.ClientName, KeyFingerprint: in.KeyFingerprint,
+		ClientProcess: in.ClientProcess, ClientUser: in.ClientUser, ClientArgv: in.ClientArgv,
 		Mode: mode, DataSHA256: dataSHA256, DataB64: in.DataB64, DataSize: dataSize,
 		DigestB64: in.DigestB64, SigMetaB64: in.SigMetaB64, Preview: in.Preview,
 		TextMode: in.TextMode, CreatedAt: now.Format(time.RFC3339),

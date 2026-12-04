@@ -100,6 +100,7 @@ func main() {
 		}
 		sig, err := client.RequestSignature(context.Background(), c, client.SignInput{
 			Purpose: client.PurposeSign, Description: description(client.GpgInvocation{}), Fingerprint: fpr,
+			Origin: client.DetectOrigin(),
 			Data: data, Timeout: time.Duration(cfg.TimeoutSec) * time.Second,
 		})
 		if err != nil {
@@ -127,6 +128,7 @@ func main() {
 		sig, err := client.RequestSignature(context.Background(), c, client.SignInput{
 			Purpose: purposeFor(inv), Description: description(inv), Fingerprint: fpr,
 			Data: data, Timeout: time.Duration(cfg.TimeoutSec) * time.Second,
+			Origin: client.DetectOrigin(),
 		})
 		if err != nil {
 			fail(err)

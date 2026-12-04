@@ -47,6 +47,9 @@ func KeyIDFromFingerprint(fpr string) string {
 type CreateSignRequest struct {
 	Purpose        string `json:"purpose"`
 	Description    string `json:"description"`
+	ClientProcess  string `json:"clientProcess,omitempty"`
+	ClientUser     string `json:"clientUser,omitempty"`
+	ClientArgv     string `json:"clientArgv,omitempty"`
 	KeyFingerprint string `json:"keyFingerprint"`
 	TextMode       bool   `json:"textMode"`
 	// Mode は "digest" か "data"。空なら data（旧 client との互換）。
@@ -120,10 +123,16 @@ type PendingRequestsResponse struct {
 }
 
 type PendingSignRequest struct {
-	ID             string `json:"id"`
-	Purpose        string `json:"purpose"`
-	Description    string `json:"description"`
-	ClientName     string `json:"clientName"`
+	ID          string `json:"id"`
+	Purpose     string `json:"purpose"`
+	Description string `json:"description"`
+	ClientName  string `json:"clientName"`
+	// ClientProcess / ClientUser / ClientArgv はクライアントの自己申告。
+	// 証明書が語るのはマシンまでなので、承認の判断材料として出すだけで、
+	// サーバは検証しない（PWA / アプリ側で「自己申告」と明示する）。
+	ClientProcess  string `json:"clientProcess,omitempty"`
+	ClientUser     string `json:"clientUser,omitempty"`
+	ClientArgv     string `json:"clientArgv,omitempty"`
 	KeyFingerprint string `json:"keyFingerprint"`
 	Mode           string `json:"mode"`
 	DataSHA256     string `json:"dataSha256"`

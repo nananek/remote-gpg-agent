@@ -427,6 +427,21 @@ private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: I
                 )
                 Spacer(Modifier.height(4.dp))
                 Muted("${req.clientName.ifEmpty { "不明" }} / ${sizeLabel(req.dataSize)}")
+                val origin = listOfNotNull(
+                    req.clientProcess.takeIf { it.isNotEmpty() }?.let { "プロセス $it" },
+                    req.clientUser.takeIf { it.isNotEmpty() }?.let { "ユーザー $it" },
+                ).joinToString(" · ")
+                if (origin.isNotEmpty()) Muted("$origin（申告）")
+                if (req.clientArgv.isNotEmpty()) {
+                    Text(
+                        sanitizePreview(req.clientArgv),
+                        color = Pwa.Muted,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.width(16.dp))
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

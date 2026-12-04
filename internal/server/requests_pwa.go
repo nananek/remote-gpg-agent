@@ -59,6 +59,7 @@ func (s *Server) handlePendingRequests(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, protocol.PendingSignRequest{
 			ID: row.ID, Purpose: row.Purpose, Description: row.Description, ClientName: row.ClientName,
+			ClientProcess: row.ClientProcess, ClientUser: row.ClientUser, ClientArgv: row.ClientArgv,
 			KeyFingerprint: row.KeyFingerprint, Mode: row.Mode,
 			DataSHA256: row.DataSHA256, DataSize: row.DataSize,
 			DataPreviewB64: previewDataB64(row.DataB64, 16<<10),

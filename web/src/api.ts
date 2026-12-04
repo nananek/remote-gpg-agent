@@ -54,6 +54,9 @@ export interface PendingRequest {
   purpose: string;
   description: string;
   clientName: string;
+  clientProcess?: string;
+  clientUser?: string;
+  clientArgv?: string;
   keyFingerprint: string;
   mode: 'digest' | 'data';
   dataSha256: string;

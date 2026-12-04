@@ -20,6 +20,7 @@ type Transport interface {
 
 type SignInput struct {
 	Purpose     string
+	Origin      Origin
 	Description string
 	Fingerprint string
 	Data        []byte
@@ -42,6 +43,9 @@ func RequestSignature(ctx context.Context, t Transport, in SignInput) (string, e
 	req := rgaproto.CreateSignRequest{
 		Purpose:        in.Purpose,
 		Description:    in.Description,
+		ClientProcess:  in.Origin.Process,
+		ClientUser:     in.Origin.User,
+		ClientArgv:     in.Origin.Argv,
 		KeyFingerprint: in.Fingerprint,
 		Mode:           rgaproto.SignModeDigest,
 		TimeoutSec:     int(in.Timeout / time.Second),
