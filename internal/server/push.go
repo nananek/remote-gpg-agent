@@ -16,6 +16,19 @@ import (
 
 type vapidKeys struct{ subject, public, private string }
 
+// vapidSubscriber は VAPID の sub を webpush-go が期待する形に直す。
+//
+// webpush-go は「https: で始まらない値には mailto: を前置する」ので、
+// "mailto:you@example.com" をそのまま渡すと JWT の sub が
+// "mailto:mailto:you@example.com" になり、Apple が 403 BadJwtToken で拒否する
+// （Chrome/FCM は通ってしまうので気づきにくい）。
+func vapidSubscriber(subject string) string {
+	if strings.HasPrefix(subject, "https:") {
+		return subject
+	}
+	return strings.TrimPrefix(subject, "mailto:")
+}
+
 // sendPush はテストで差し替える。返り値は HTTP ステータス。
 var sendPush = func(ctx context.Context, payload []byte, sub *webpush.Subscription, o *webpush.Options) (int, error) {
 	resp, err := webpush.SendNotificationWithContext(ctx, payload, sub, o)
@@ -45,7 +58,7 @@ var sendDiscord = func(ctx context.Context, webhook string, payload []byte) (int
 
 func (s *Server) pushOptions() *webpush.Options {
 	return &webpush.Options{
-		Subscriber:      s.vapid.subject,
+		Subscriber:      vapidSubscriber(s.vapid.subject),
 		VAPIDPublicKey:  s.vapid.public,
 		VAPIDPrivateKey: s.vapid.private,
 		TTL:             300,

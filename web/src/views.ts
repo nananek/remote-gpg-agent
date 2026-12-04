@@ -35,6 +35,12 @@ export function clearError(): void {
   setError('');
 }
 
+/** 押したボタンのすぐ下に結果を出す（#err は画面外なので通知の結果はここへ）。 */
+export function setPushMessage(msg: string): void {
+  const el = document.querySelector('#push-msg');
+  if (el) el.textContent = msg;
+}
+
 export function busy(label: string): void {
   root().innerHTML = `${header('処理中')}<p class="lead">${escapeHtml(label)}</p>`;
 }
@@ -336,6 +342,7 @@ export function renderSettings(params: {
         ? `<button class="quiet" id="push-off">通知を無効にする</button>
            <button id="push-test">テスト通知を送る</button>`
         : `<button id="push">通知を有効にする</button>`}
+      <p class="meta" id="push-msg" role="status"></p>
       <p class="meta">Discord: ${params.discordEnabled ? '有効' : '未設定（サーバの RGA_DISCORD_WEBHOOK）'}</p>
       ${params.discordEnabled ? '<button id="discord-test">Discord にテスト送信</button>' : ''}
     </div>

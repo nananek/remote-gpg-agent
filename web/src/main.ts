@@ -17,6 +17,7 @@ import {
   renderUnlock,
   root,
   setError,
+  setPushMessage,
 } from './views';
 import { parsePairHash, receiveFromNewDevice, sendToNewDevice } from './pairing/flow';
 import { enrollDevice, parseDeviceHash, type DeviceRequest } from './device';
@@ -181,14 +182,15 @@ async function showSettings(): Promise<void> {
         .catch((err: unknown) => setError((err as Error).message));
     },
     onTestPush: () => {
+      setPushMessage('送信中…');
       testPush('webpush')
-        .then((msg) => setError(msg))
-        .catch((err: unknown) => setError((err as Error).message));
+        .then((msg) => setPushMessage(msg))
+        .catch((err: unknown) => setPushMessage((err as Error).message));
     },
     onTestDiscord: () => {
       testPush('discord')
-        .then((msg) => setError(msg))
-        .catch((err: unknown) => setError((err as Error).message));
+        .then((msg) => setPushMessage(msg))
+        .catch((err: unknown) => setPushMessage((err as Error).message));
     },
     soundEnabled: soundEnabled(),
     onToggleSound: () => {
