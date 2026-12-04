@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>remote-gpg-agent — F-Droid リポジトリ</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin:0; font:16px/1.6 system-ui,-apple-system,"Noto Sans JP",sans-serif;
+         background:#0f1115; color:#e8eaed; }
+  main { max-width:34rem; margin:0 auto; padding:2rem 1.25rem 3rem; }
+  h1 { font-size:1.35rem; margin:0 0 .25rem; }
+  p.lead { margin:0 0 1.75rem; color:#a5abb6; }
+  .btn { display:inline-block; padding:.75rem 1.25rem; border-radius:.6rem;
+         background:#4c8dff; color:#fff; text-decoration:none; font-weight:600; }
+  img.qr { display:block; margin:1.5rem auto; width:260px; height:260px;
+           background:#fff; padding:14px; border-radius:.6rem; }
+  h2 { font-size:.95rem; text-transform:uppercase; letter-spacing:.08em;
+       color:#a5abb6; margin:2rem 0 .5rem; }
+  dl { margin:0; }
+  dt { font-size:.8rem; color:#a5abb6; margin-top:.75rem; }
+  dd { margin:.15rem 0 0; }
+  code { font:.85rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+         background:#1a1d24; padding:.2rem .4rem; border-radius:.35rem;
+         word-break:break-all; }
+  .note { margin-top:2rem; padding:.9rem 1rem; border-left:3px solid #4c8dff;
+          background:#151922; border-radius:.35rem; color:#c7ccd5; }
+  ol { padding-left:1.25rem; }
+</style>
+<main>
+  <h1>remote-gpg-agent</h1>
+  <p class="lead">署名鍵を端末の外に出さない Android アプリの F-Droid リポジトリ。</p>
+
+  <a class="btn" href="https://nananek.github.io/remote-gpg-agent/fdroid/repo?fingerprint=A7:B1:DB:4B:AD:42:F9:BF:E9:CE:32:A0:6D:CA:D2:41:CA:4E:25:49:E8:B7:10:EB:11:AE:0E:24:3B:79:13:41">F-Droid に追加</a>
+
+  <img class="qr" src="qr.png" width="260" height="260" alt="F-Droid リポジトリ追加用の QR">
+
+  <h2>手動で追加する</h2>
+  <dl>
+    <dt>リポジトリ URL</dt>
+    <dd><code>https://nananek.github.io/remote-gpg-agent/fdroid/repo</code></dd>
+    <dt>指紋 (SHA-256)</dt>
+    <dd><code>A7:B1:DB:4B:AD:42:F9:BF:E9:CE:32:A0:6D:CA:D2:41:CA:4E:25:49:E8:B7:10:EB:11:AE:0E:24:3B:79:13:41</code></dd>
+  </dl>
+  <ol>
+    <li>F-Droid を開く</li>
+    <li>設定 → リポジトリ → ＋</li>
+    <li>上の QR をスキャンするか、URL と指紋を入れる</li>
+    <li>更新して一覧に出るのを待つ</li>
+  </ol>
+
+  <p class="note">アプリの初回リリースは準備中です。リポジトリを追加しておけば、公開後に更新で届きます。</p>
+</main>
+</html>
