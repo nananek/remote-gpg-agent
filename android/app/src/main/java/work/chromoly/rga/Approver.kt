@@ -73,6 +73,18 @@ class Approver(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(error = null, notice = null)
     }
 
+    /** 保存済み URL が違うときの入口。入力欄に戻すだけで、値は消さない。 */
+    fun editServer() {
+        _state.value = _state.value.copy(phase = Phase.NeedsServer, error = null, notice = null)
+    }
+
+    /** URL の編集をやめる。保存済みがあるときだけ解錠画面へ戻る。 */
+    fun cancelEdit() {
+        if (_state.value.serverUrl.isNotEmpty()) {
+            _state.value = _state.value.copy(phase = Phase.Locked, error = null)
+        }
+    }
+
     fun unlock() {
         val api = api ?: return
         if (_state.value.busy) return

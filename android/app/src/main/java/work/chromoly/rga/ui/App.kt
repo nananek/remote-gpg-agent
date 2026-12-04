@@ -1,5 +1,8 @@
 package work.chromoly.rga.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,22 +10,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,138 +31,277 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import work.chromoly.rga.Approver
 import work.chromoly.rga.data.PendingRequest
 import java.time.Duration
 import java.time.Instant
 
+private val PagePadding = Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 72.dp)
+
 @Composable
 fun RgaApp(vm: Approver) {
     val state by vm.state.collectAsStateWithLifecycle()
-    when (state.phase) {
-        Approver.Phase.NeedsServer -> ServerScreen(vm, state.serverUrl)
-        Approver.Phase.Locked -> LockedScreen(vm, state.serverUrl, state.busy, state.error)
-        Approver.Phase.Unlocked -> RequestScreen(vm)
+    Surface(color = Pwa.Bg, modifier = Modifier.fillMaxSize()) {
+        when (state.phase) {
+            Approver.Phase.NeedsServer -> ServerScreen(vm)
+            Approver.Phase.Locked -> LockedScreen(vm)
+            Approver.Phase.Unlocked -> RequestScreen(vm)
+        }
     }
 }
 
+/* --- PWA の部品 --------------------------------------------------------- */
+
+/** .card: 白地 + 1px の罫 + 12px 角 + 20px の内側。 */
 @Composable
-private fun Frame(title: String, content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+private fun Card(content: @Composable () -> Unit) {
+    Surface(
+        color = Pwa.Surface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Pwa.Line),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        content()
+        Column(modifier = Modifier.padding(20.dp)) { content() }
     }
 }
 
 @Composable
-private fun ServerScreen(vm: Approver, saved: String) {
-    var url by remember { mutableStateOf(saved) }
-    Frame("Remote GPG Agent") {
-        Text(
-            "rga-server の URL を入れてください（PWA と同じホスト）。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it },
-            label = { Text("https://…") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(onClick = { vm.setServerUrl(url) }, modifier = Modifier.fillMaxWidth()) {
-            Text("保存")
-        }
-    }
-}
-
-@Composable
-private fun LockedScreen(vm: Approver, serverUrl: String, busy: Boolean, error: String?) {
-    Frame("解錠") {
-        Text(serverUrl, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-        Text(
-            "パスキーで envelope を開きます。秘密鍵はこの端末のメモリ上だけに置かれます。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Button(
-            onClick = { vm.unlock() },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth(),
+private fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    Surface(
+        color = if (enabled) Pwa.Accent else Pwa.Line,
+        contentColor = if (enabled) Color.White else Pwa.Muted,
+        shape = RoundedCornerShape(10.dp),
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (busy) CircularProgressIndicator(modifier = Modifier.height(18.dp)) else Text("パスキーで解錠")
-        }
-        if (error != null) {
-            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { vm.dismissError() }) { Text("閉じる") }
+            Text(text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** button（既定）: 白地 + 罫線。 */
+@Composable
+private fun PlainButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = Pwa.Surface,
+        contentColor = when {
+            !enabled -> Pwa.Muted
+            danger -> Pwa.Danger
+            else -> Pwa.Text
+        },
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, Pwa.Line),
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+/** 文字だけのボタン（PWA には無いが、URL 変更のような控えめな導線に使う）。 */
+@Composable
+private fun QuietButton(text: String, onClick: () -> Unit) {
+    Surface(color = Color.Transparent, onClick = onClick) {
+        Text(
+            text,
+            color = Pwa.Muted,
+            fontSize = 15.sp,
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 2.dp),
+        )
+    }
+}
+
+/** input: 白地 + 罫 + 10px 角 + 12/14 の内側。 */
+@Composable
+private fun TextField(value: String, onValueChange: (String) -> Unit, placeholder: String) {
+    Surface(
+        color = Pwa.Surface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, Pwa.Line),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = LocalTextStyle.current.copy(fontSize = 17.sp, color = Pwa.Text),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            decorationBox = { inner ->
+                if (value.isEmpty()) {
+                    Text(placeholder, fontSize = 17.sp, color = Pwa.Muted)
+                }
+                inner()
+            },
+        )
+    }
+}
+
+@Composable
+private fun Muted(text: String, mono: Boolean = false) {
+    Text(
+        text,
+        color = Pwa.Muted,
+        fontSize = 15.sp,
+        fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+    )
+}
+
+@Composable
+private fun Warn(text: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Pwa.WarnBg)
+            .drawBehind {
+                drawRect(Pwa.WarnLine, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+            }
+            .padding(start = 15.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+    ) {
+        Text(text, color = Pwa.WarnText, fontSize = 15.sp, lineHeight = 23.sp)
+    }
+}
+
+@Composable
+private fun ErrorLine(text: String, onDismiss: () -> Unit) {
+    Column {
+        Text(text, color = Pwa.Danger, fontSize = 15.sp)
+        QuietButton("閉じる", onDismiss)
+    }
+}
+
+/* --- 画面 --------------------------------------------------------------- */
+
+@Composable
+private fun ServerScreen(vm: Approver) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var url by remember { mutableStateOf(state.serverUrl) }
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).then(PagePadding)) {
+        Text("Remote GPG Agent", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Pwa.Text)
+        Spacer(Modifier.height(8.dp))
+        Muted("rga-server の URL（PWA と同じホスト）。")
+        Spacer(Modifier.height(16.dp))
+        Card {
+            Text("サーバ", fontSize = 15.sp, color = Pwa.Text)
+            Spacer(Modifier.height(8.dp))
+            TextField(url, { url = it }, "https://…")
+            Spacer(Modifier.height(18.dp))
+            PrimaryButton("保存", { vm.setServerUrl(url) })
+            if (state.serverUrl.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                PlainButton("戻る", { vm.cancelEdit() })
+            }
+        }
+        if (state.error != null) {
+            Spacer(Modifier.height(16.dp))
+            ErrorLine(state.error!!) { vm.dismissError() }
+        }
+    }
+}
+
+@Composable
+private fun LockedScreen(vm: Approver) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).then(PagePadding)) {
+        Text("解錠", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Pwa.Text)
+        Spacer(Modifier.height(8.dp))
+        Muted(state.serverUrl, mono = true)
+        Spacer(Modifier.height(16.dp))
+        Card {
+            Text(
+                "パスキーで envelope を開きます。秘密鍵はこの端末のメモリ上だけに置かれます。",
+                fontSize = 17.sp,
+                lineHeight = 26.sp,
+                color = Pwa.Text,
+            )
+            Spacer(Modifier.height(18.dp))
+            if (state.busy) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    CircularProgressIndicator(color = Pwa.Accent)
+                }
+            } else {
+                PrimaryButton("解錠", { vm.unlock() })
+            }
+            Spacer(Modifier.height(12.dp))
+            PlainButton("サーバ URL を変更", { vm.editServer() })
+            if (state.notice != null) {
+                Spacer(Modifier.height(16.dp))
+                Text(state.notice!!, color = Pwa.Text, fontSize = 15.sp)
+            }
+            if (state.error != null) {
+                Spacer(Modifier.height(16.dp))
+                ErrorLine(state.error!!) { vm.dismissError() }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RequestScreen(vm: Approver) {
     val state by vm.state.collectAsStateWithLifecycle()
     val now = rememberClockTick()
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("承認待ち") },
-                actions = {
-                    TextButton(onClick = { vm.lock() }) { Text("ロック") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-    ) { pad ->
-        Column(modifier = Modifier.padding(pad).fillMaxSize()) {
-            if (state.error != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        state.error!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { vm.dismissError() }) { Text("閉じる") }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("承認待ち", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Pwa.Text)
+                Muted("解錠中: ${state.keys.size} 鍵")
+            }
+            QuietButton("ロック") { vm.lock() }
+        }
+        if (state.error != null) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                ErrorLine(state.error!!) { vm.dismissError() }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        if (state.requests.isEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            ) {
+                Card {
+                    Text("承認待ちはありません", fontSize = 17.sp, color = Pwa.Text)
+                    Spacer(Modifier.height(4.dp))
+                    Muted("端末で git commit -S すると、ここに要求が出ます。")
                 }
             }
-            if (state.requests.isEmpty()) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("承認待ちはありません", style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "解錠中: ${state.keys.size} 鍵",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(state.requests, key = { it.id }) { req ->
-                        RequestCard(vm, req, state.busy, now)
-                    }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 72.dp),
+            ) {
+                items(state.requests, key = { it.id }) { req ->
+                    RequestCard(vm, req, state.busy, now)
                 }
             }
         }
@@ -171,56 +310,59 @@ private fun RequestScreen(vm: Approver) {
 
 @Composable
 private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: Instant) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(req.purpose.ifEmpty { "署名要求" }, style = MaterialTheme.typography.titleMedium)
-            if (req.description.isNotEmpty()) {
-                Text(req.description, style = MaterialTheme.typography.bodyMedium)
-            }
-            Text(
-                "要求元: ${req.clientName.ifEmpty { "不明" }} / ${sizeLabel(req.dataSize)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "鍵: ${req.keyFingerprint.takeLast(8)}",
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (req.mode != "digest") {
+    Card {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
                 Text(
-                    "data モードの要求です。このアプリは未対応なので拒否してください。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    req.purpose.ifEmpty { "署名要求" },
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 26.sp,
+                    color = Pwa.Text,
                 )
-            } else if (!req.dataAvailable) {
+                Spacer(Modifier.height(4.dp))
+                Muted("${req.clientName.ifEmpty { "不明" }} / ${sizeLabel(req.dataSize)}")
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val left = remainingSeconds(req.expiresAt, now)
                 Text(
-                    "大きいデータのため、内容は端末に届いていません（digest のみ）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    timeLeft(left),
+                    fontSize = 15.sp,
+                    fontWeight = if (left <= 0) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (left <= 0) Pwa.Danger else Pwa.Text,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    textAlign = TextAlign.Center,
                 )
+                Muted("残り")
             }
-            Text(
-                "残り ${remaining(req.expiresAt, now)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        }
+        if (req.description.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(req.description, fontSize = 17.sp, lineHeight = 26.sp, color = Pwa.Text)
+        }
+        if (req.mode != "digest") {
+            Spacer(Modifier.height(12.dp))
+            Warn("data モードの要求です。このアプリは未対応なので拒否してください。")
+        } else if (!req.dataAvailable) {
+            Spacer(Modifier.height(12.dp))
+            Warn("大きいデータのため、内容は端末に届いていません（digest のみ）。")
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PrimaryButton(
+                "承認",
+                { vm.approve(req) },
+                enabled = !busy && req.mode == "digest",
+                modifier = Modifier.weight(1f),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = { vm.approve(req) },
-                    enabled = !busy && req.mode == "digest",
-                    modifier = Modifier.weight(1f),
-                ) { Text("承認") }
-                OutlinedButton(
-                    onClick = { vm.deny(req) },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
-                ) { Text("拒否") }
-            }
+            PlainButton(
+                "拒否",
+                { vm.deny(req) },
+                enabled = !busy,
+                danger = true,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -237,10 +379,12 @@ private fun rememberClockTick(): Instant {
     return now
 }
 
-private fun remaining(expiresAt: String, now: Instant): String = runCatching {
-    val left = Duration.between(now, Instant.parse(expiresAt))
-    if (left.isNegative) "0:00" else "%d:%02d".format(left.seconds / 60, left.seconds % 60)
-}.getOrDefault("—")
+private fun remainingSeconds(expiresAt: String, now: Instant): Long = runCatching {
+    Duration.between(now, Instant.parse(expiresAt)).seconds
+}.getOrDefault(0)
+
+private fun timeLeft(seconds: Long): String =
+    if (seconds <= 0) "0:00" else "%d:%02d".format(seconds / 60, seconds % 60)
 
 private fun sizeLabel(bytes: Int): String = when {
     bytes >= 1 shl 20 -> "%.1f MiB".format(bytes / 1048576.0)
