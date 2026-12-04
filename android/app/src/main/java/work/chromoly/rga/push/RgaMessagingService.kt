@@ -20,11 +20,20 @@ class RgaMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val requestId = message.data["id"].orEmpty()
+        val notifId = if (requestId.isEmpty()) message.messageId.hashCode() else requestId.hashCode()
+
+        // 解決した要求は通知を下げる（FCM に取り消し API は無いので合図で来る）。
+        if (message.data["op"] == "cancel") {
+            runCatching { manager.cancel(notifId) }
+            return
+        }
+
         val purpose = message.data["purpose"].orEmpty().ifEmpty { "署名要求" }
         val client = message.data["clientName"].orEmpty()
         val body = if (client.isEmpty()) "$purpose が届いています" else "$client から $purpose"
 
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "承認待ち", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -47,7 +56,7 @@ class RgaMessagingService : FirebaseMessagingService() {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .build()
-        runCatching { manager.notify(message.messageId.hashCode(), notification) }
+        runCatching { manager.notify(notifId, notification) }
     }
 
     companion object {

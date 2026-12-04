@@ -38,8 +38,8 @@ android {
         applicationId = "work.chromoly.rga"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.2.6"
+        versionCode = 10
+        versionName = "0.2.7"
     }
 
     if (keystoreProperties.isNotEmpty()) {

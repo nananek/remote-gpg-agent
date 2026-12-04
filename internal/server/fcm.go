@@ -208,6 +208,36 @@ func (s *Server) handlePushSelfTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": len(tokens), "sent": sent})
 }
 
+// notifyFCMCancel は、解決した要求の通知を端末から下げろと伝える。
+// FCM に「通知を取り消す」API は無いので、データメッセージで合図する。
+func (s *Server) notifyFCMCancel(row *store.Request) {
+	if s.fcm == nil || row == nil {
+		return
+	}
+	keyID := protocol.KeyIDFromFingerprint(row.KeyFingerprint)
+	if keyID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	tokens, err := store.ListFcmTokens(ctx, s.db)
+	if err != nil {
+		return
+	}
+	data := map[string]string{"op": "cancel", "id": row.ID}
+	for _, t := range tokens {
+		keys, err := s.keyIDsForPrincipal(ctx, t.CredentialID)
+		if err != nil || !keys[keyID] {
+			continue
+		}
+		code, err := s.fcm.send(ctx, t.Token, data)
+		if err != nil && code == http.StatusNotFound {
+			_ = store.DeleteFcmToken(ctx, s.db, t.Token)
+		}
+	}
+}
+
 // notifyFCM は署名要求を Android 端末へ知らせる。本文は目的とクライアント名だけ。
 func (s *Server) notifyFCM(row *store.Request) {
 	if s.fcm == nil {

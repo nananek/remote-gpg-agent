@@ -149,6 +149,8 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "request is not pending")
 		return
 	}
+	// 解決したら端末の通知を下げる（放置すると承認済みの通知が残る）。
+	go s.notifyFCMCancel(row)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -184,5 +186,6 @@ func (s *Server) handleDeny(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "request is not pending")
 		return
 	}
+	go s.notifyFCMCancel(row)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
