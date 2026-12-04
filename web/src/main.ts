@@ -7,6 +7,7 @@ import {
   clearError,
   renderApprove,
   renderDeviceConfirm,
+  renderDeviceDone,
   renderPairingConfirm,
   renderPairingDone,
   renderPairingError,
@@ -358,8 +359,7 @@ async function startDeviceEnroll(req: DeviceRequest): Promise<void> {
         busy('鍵を包んでいます');
         enrollDevice(req.spki)
           .then((url) => {
-            // Custom Tab のコールバック。アプリが受け取って閉じる。
-            window.location.href = url;
+            renderDeviceDone({ url, keys: state.keys.length });
           })
           .catch((err) => {
             render();

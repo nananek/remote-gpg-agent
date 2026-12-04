@@ -100,6 +100,21 @@ export function renderDeviceConfirm(params: {
   root().querySelector<HTMLButtonElement>('#device-cancel')!.addEventListener('click', params.onCancel);
 }
 
+export function renderDeviceDone(params: { url: string; keys: number }): void {
+  root().innerHTML = `
+    ${header('端末に渡しました', 'アプリに戻ってください。')}
+    <div class="card">
+      <p class="meta">鍵 ${params.keys} 個を、この端末の公開鍵で包みました。2 分以内にアプリが取りに来ます。</p>
+      <button class="primary" id="device-open">アプリに戻る</button>
+      <p class="meta">ボタンでアプリが開かない場合は、画面を閉じてアプリに戻ってください。</p>
+    </div>`;
+  // 非同期に location を書き換えると Chrome は外部スキームを無言でブロックする。
+  // ユーザーの操作として開く。
+  root().querySelector<HTMLButtonElement>('#device-open')!.addEventListener('click', () => {
+    window.location.href = params.url;
+  });
+}
+
 export function renderUnlock(params: { onUnlock: () => void; credentialCount: number }): void {
   root().innerHTML = `
     ${header('ロック中', 'Face ID で解錠すると、承認待ちの要求が表示されます。')}
