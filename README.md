@@ -209,8 +209,9 @@ PWA の代わりに、署名済みの APK を F-Droid から入れる。PWA は�
 - 指紋 (SHA-256): `A7:B1:DB:4B:AD:42:F9:BF:E9:CE:32:A0:6D:CA:D2:41:CA:4E:25:49:E8:B7:10:EB:11:AE:0E:24:3B:79:13:41`
 - 追加: F-Droid → 設定 → リポジトリ → ＋ → QR をスキャン（URL と指紋の手入力でもよい）
 
-配信物の作り方は `fdroid-repo-on-pages` スキルの手順。アプリ本体はまだ配信していない
-（リポジトリだけ先に用意してある）。
+F-Droid には 0.1.0 を置いてある。サーバ側に `RGA_ANDROID_ORIGINS` と
+`/.well-known/assetlinks.json` の設定が入っていないとパスキーでログインできない
+（[docs/deploy.md](docs/deploy.md) §9）。
 
 ## PWA の使い方
 
