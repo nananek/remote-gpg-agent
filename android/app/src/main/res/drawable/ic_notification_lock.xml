@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知バーの小アイコン。Android は小アイコンを単色のシルエット（alpha）として
+     描くので、白一色・透明背景の鍵にする。ランチャーアイコンを使うと黒い塊になる。
+     鍵穴は evenOdd で抜く（黒で描いても alpha は 1 のままで穴にならない）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M7,10.5 L7,7 A5,5 0 0 1 17,7 L17,10.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M5.5,10.5 L18.5,10.5 A1.5,1.5 0 0 1 20,12 L20,18.5 A1.5,1.5 0 0 1 18.5,20 L5.5,20 A1.5,1.5 0 0 1 4,18.5 L4,12 A1.5,1.5 0 0 1 5.5,10.5 Z M12,13.4 A1.35,1.35 0 1 0 12,16.1 A1.35,1.35 0 1 0 12,13.4 Z" />
+</vector>

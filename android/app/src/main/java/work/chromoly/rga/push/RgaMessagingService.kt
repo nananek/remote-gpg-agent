@@ -49,7 +49,7 @@ class RgaMessagingService : FirebaseMessagingService() {
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_lock)
             .setContentTitle("Remote GPG Agent")
             .setContentText(body)
             .setContentIntent(open)
