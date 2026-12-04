@@ -61,7 +61,8 @@ fun RgaApp(vm: Approver, onEnroll: () -> Unit) {
                 Approver.Phase.NeedsServer -> ServerScreen(vm)
                 Approver.Phase.NeedsEnrollment -> EnrollmentScreen(vm, onEnroll)
                 Approver.Phase.Locked -> LockedScreen(vm)
-                Approver.Phase.Unlocked -> RequestScreen(vm)
+                Approver.Phase.Unlocked ->
+                    if (state.settingsOpen) NotificationScreen(vm) else RequestScreen(vm)
             }
         }
     }
@@ -303,6 +304,70 @@ private fun LockedScreen(vm: Approver) {
 }
 
 @Composable
+private fun NotificationScreen(vm: Approver) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val push = state.push
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).then(PagePadding),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("通知", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Pwa.Text)
+                Muted("署名要求が来たときに知らせます。")
+            }
+            QuietButton("戻る") { vm.closeSettings() }
+        }
+        Card {
+            Text("端末の許可", fontSize = 17.sp, color = Pwa.Text)
+            Spacer(Modifier.height(4.dp))
+            Muted(if (push.permissionGranted) "有効" else "無効（通知は表示されません）")
+            Spacer(Modifier.height(12.dp))
+            PlainButton(
+                text = if (push.permissionGranted) "通知の設定を開く" else "通知を許可する",
+                onClick = {
+                    val intent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intent) }
+                    Unit
+                },
+            )
+        }
+        Card {
+            Text("サーバへの登録", fontSize = 17.sp, color = Pwa.Text)
+            Spacer(Modifier.height(4.dp))
+            Muted(
+                when {
+                    push.registered -> "登録済み（${push.token?.takeLast(6) ?: "?"}）"
+                    push.error != null -> push.error!!
+                    else -> "確認中…"
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PlainButton(text = "再登録", onClick = { vm.refreshPush() })
+                PrimaryButton("テスト通知", { vm.sendSelfTest() }, enabled = !state.busy, modifier = Modifier.weight(1f))
+            }
+            if (state.notice != null) {
+                Spacer(Modifier.height(8.dp))
+                Muted(state.notice!!)
+            }
+            if (state.error != null) {
+                Spacer(Modifier.height(8.dp))
+                Muted(state.error!!)
+            }
+        }
+        Card {
+            Text("仕組み", fontSize = 17.sp, color = Pwa.Text)
+            Spacer(Modifier.height(4.dp))
+            Muted("通知に載せるのは目的とクライアント名だけです。digest や本文は送りません。Play services が無い端末では、アプリを開いている間の取得だけになります。")
+        }
+    }
+}
+
+@Composable
 private fun RequestScreen(vm: Approver) {
     val state by vm.state.collectAsStateWithLifecycle()
     val now = rememberClockTick()
@@ -315,6 +380,7 @@ private fun RequestScreen(vm: Approver) {
                 Text("承認待ち", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Pwa.Text)
                 Muted("登録済み: ${state.keyCount} 鍵")
             }
+            QuietButton("通知") { vm.openSettings() }
             QuietButton("ロック") { vm.lock() }
         }
         if (state.error != null) {

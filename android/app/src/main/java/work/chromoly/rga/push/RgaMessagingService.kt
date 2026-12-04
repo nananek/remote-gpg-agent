@@ -32,10 +32,18 @@ class RgaMessagingService : FirebaseMessagingService() {
                 },
             )
         }
+        val open = android.app.PendingIntent.getActivity(
+            this,
+            0,
+            android.content.Intent(this, work.chromoly.rga.MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
         val notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("Remote GPG Agent")
             .setContentText(body)
+            .setContentIntent(open)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .build()

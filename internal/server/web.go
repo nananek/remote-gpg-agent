@@ -19,6 +19,7 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("POST /api/v1/push/subscribe", s.handleSubscribe)
 	mux.HandleFunc("DELETE /api/v1/push/subscribe", s.handleUnsubscribe)
 	mux.HandleFunc("POST /api/v1/push/fcm", s.handleRegisterFcmToken)
+	mux.HandleFunc("POST /api/v1/push/self", s.handlePushSelfTest)
 	mux.HandleFunc("POST /api/v1/device/enroll", s.handleDeviceEnroll)
 	mux.HandleFunc("GET /api/v1/devices", s.handleDeviceList)
 	mux.HandleFunc("GET /api/v1/device/{id}/blob", s.handleDeviceBlob)

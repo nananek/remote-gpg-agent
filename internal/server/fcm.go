@@ -168,6 +168,46 @@ func (f *fcmSender) send(ctx context.Context, token string, data map[string]stri
 	return resp.StatusCode, nil
 }
 
+// handlePushSelfTest は、呼び出した端末自身にテスト通知を送る。
+// アプリの通知設定から叩いて、FCM の登録と配信が生きているかを確かめる。
+func (s *Server) handlePushSelfTest(w http.ResponseWriter, r *http.Request) {
+	principal, err := s.principalFor(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "not authenticated")
+		return
+	}
+	if s.fcm == nil {
+		writeError(w, http.StatusServiceUnavailable, "サーバに FCM の資格情報がありません")
+		return
+	}
+	tokens, err := store.ListFcmTokensForCredential(r.Context(), s.db, principal.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(tokens) == 0 {
+		writeError(w, http.StatusConflict, "この端末は通知先を登録していません")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	sent := 0
+	for _, t := range tokens {
+		code, err := s.fcm.send(ctx, t.Token, map[string]string{
+			"purpose":    "テスト通知",
+			"clientName": "remote-gpg-agent",
+			"id":         "self-test",
+		})
+		if err == nil && code >= 200 && code < 300 {
+			sent++
+		}
+		if code == http.StatusNotFound {
+			_ = store.DeleteFcmToken(ctx, s.db, t.Token)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tokens": len(tokens), "sent": sent})
+}
+
 // notifyFCM は署名要求を Android 端末へ知らせる。本文は目的とクライアント名だけ。
 func (s *Server) notifyFCM(row *store.Request) {
 	if s.fcm == nil {

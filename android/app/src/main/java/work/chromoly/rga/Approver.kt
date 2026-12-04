@@ -33,6 +33,13 @@ class Approver(app: Application) : AndroidViewModel(app) {
 
     enum class Phase { NeedsServer, NeedsEnrollment, Locked, Unlocked }
 
+    data class PushState(
+        val permissionGranted: Boolean = false,
+        val token: String? = null,
+        val registered: Boolean = false,
+        val error: String? = null,
+    )
+
     data class UiState(
         val phase: Phase = Phase.NeedsServer,
         val serverUrl: String = "",
@@ -41,6 +48,9 @@ class Approver(app: Application) : AndroidViewModel(app) {
         val busy: Boolean = false,
         val error: String? = null,
         val notice: String? = null,
+        /** 通知の状態（設定画面で表示する）。 */
+        val push: PushState = PushState(),
+        val settingsOpen: Boolean = false,
         /** Activity に生体認証を頼む合図。 */
         val unlockRequested: Boolean = false,
         /** 生体認証が通ったらこれを包んで保存する。 */
@@ -164,7 +174,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 keyCount = pending.keys.size,
                 notice = "この端末を登録しました（鍵 ${pending.keys.size} 個）",
             )
-            registerPushIfAny()
+            refreshPush()
             startPolling()
         } catch (e: Exception) {
             _state.value = _state.value.copy(sealPending = null, error = store.describe(e))
@@ -196,7 +206,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 error = null,
                 notice = null,
             )
-            registerPushIfAny()
+            refreshPush()
             startPolling()
         } catch (e: Exception) {
             handleOpenFailure(e)
@@ -340,11 +350,83 @@ class Approver(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun registerPushIfAny() {
+    private fun registerPushIfAny(token: String? = prefs.getString(KEY_FCM, null)) {
         val api = api ?: return
-        val token = prefs.getString(KEY_FCM, null) ?: return
+        if (token.isNullOrEmpty()) {
+            _state.value = _state.value.copy(
+                push = _state.value.push.copy(registered = false, error = "FCM トークンがまだありません"),
+            )
+            return
+        }
         viewModelScope.launch {
             runCatching { api.registerFcm(token, android.os.Build.MODEL ?: "android") }
+                .onSuccess {
+                    _state.value = _state.value.copy(
+                        push = _state.value.push.copy(token = token, registered = true, error = null),
+                    )
+                }
+                .onFailure { e ->
+                    _state.value = _state.value.copy(
+                        push = _state.value.push.copy(registered = false, error = e.message),
+                    )
+                }
+        }
+    }
+
+    /**
+     * 通知の状態を調べる。onNewToken は初回起動では来ないことがあるので、
+     * 取得をこちらから能動的に行う（来ないまま登録されない、を防ぐ）。
+     */
+    fun refreshPush() {
+        val ctx = getApplication<Application>()
+        val enabled = androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        _state.value = _state.value.copy(push = _state.value.push.copy(permissionGranted = enabled))
+        com.google.firebase.messaging.FirebaseMessaging.getInstance().token
+            .addOnCompleteListener { task ->
+                if (!task.isSuccessful) {
+                    _state.value = _state.value.copy(
+                        push = _state.value.push.copy(
+                            registered = false,
+                            error = task.exception?.message ?: "FCM トークンを取得できません",
+                        ),
+                    )
+                    return@addOnCompleteListener
+                }
+                val token = task.result
+                if (token.isNullOrEmpty()) return@addOnCompleteListener
+                prefs.edit().putString(KEY_FCM, token).apply()
+                registerPushIfAny(token)
+            }
+    }
+
+    fun openSettings() {
+        _state.value = _state.value.copy(settingsOpen = true)
+        refreshPush()
+    }
+
+    fun closeSettings() {
+        _state.value = _state.value.copy(settingsOpen = false)
+    }
+
+    /** 自分宛てにテスト通知を送る（FCM 登録と配信の疎通確認）。 */
+    fun sendSelfTest() {
+        val api = api ?: return
+        _state.value = _state.value.copy(busy = true, error = null, notice = null)
+        viewModelScope.launch {
+            runCatching { api.selfTestPush() }
+                .onSuccess { res ->
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        notice = if (res.sent > 0) {
+                            "テスト通知を送りました（${res.sent}/${res.tokens} 件）"
+                        } else {
+                            "送信できませんでした（登録 ${res.tokens} 件）"
+                        },
+                    )
+                }
+                .onFailure { e ->
+                    _state.value = _state.value.copy(busy = false, error = e.message)
+                }
         }
     }
 

@@ -167,7 +167,13 @@ class Api(baseUrl: String) {
         )
         call("POST", "/api/v1/push/fcm", payload)
     }
+
+    /** 自分宛てのテスト通知。FCM の登録と配信が生きているかを確かめる。 */
+    suspend fun selfTestPush(): PushTestResult = json.decodeFromString(call("POST", "/api/v1/push/self", "{}"))
 }
+
+@kotlinx.serialization.Serializable
+data class PushTestResult(val tokens: Int = 0, val sent: Int = 0)
 
 class ApiException(message: String, val code: Int) : Exception(message)
 
