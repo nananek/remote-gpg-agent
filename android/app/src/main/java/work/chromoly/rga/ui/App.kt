@@ -313,7 +313,7 @@ private fun RequestScreen(vm: Approver) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text("承認待ち", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Pwa.Text)
-                Muted("解錠中: ${state.keys.size} 鍵")
+                Muted("登録済み: ${state.keyCount} 鍵")
             }
             QuietButton("ロック") { vm.lock() }
         }
@@ -340,7 +340,7 @@ private fun RequestScreen(vm: Approver) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 72.dp),
             ) {
                 items(state.requests, key = { it.id }) { req ->
-                    RequestCard(vm, req, state.busy, now)
+                    RequestCard(vm, req, state.busy || state.signPending != null, now)
                 }
             }
         }
@@ -391,7 +391,7 @@ private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: I
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PrimaryButton(
                 "承認",
-                { vm.approve(req) },
+                { vm.requestSign(req) },
                 enabled = !busy && req.mode == "digest",
                 modifier = Modifier.weight(1f),
             )

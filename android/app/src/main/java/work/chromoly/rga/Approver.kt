@@ -33,13 +33,11 @@ class Approver(app: Application) : AndroidViewModel(app) {
 
     enum class Phase { NeedsServer, NeedsEnrollment, Locked, Unlocked }
 
-    data class OpenKey(val fingerprint: String, val label: String, val secret: String)
-
     data class UiState(
         val phase: Phase = Phase.NeedsServer,
         val serverUrl: String = "",
         val requests: List<PendingRequest> = emptyList(),
-        val keys: List<OpenKey> = emptyList(),
+        val keyCount: Int = 0,
         val busy: Boolean = false,
         val error: String? = null,
         val notice: String? = null,
@@ -47,6 +45,8 @@ class Approver(app: Application) : AndroidViewModel(app) {
         val unlockRequested: Boolean = false,
         /** 生体認証が通ったらこれを包んで保存する。 */
         val sealPending: StoredDevice? = null,
+        /** 生体認証が通ったらこの要求に署名する。 */
+        val signPending: PendingRequest? = null,
     )
 
     private val prefs = app.getSharedPreferences("rga", Application.MODE_PRIVATE)
@@ -119,6 +119,10 @@ class Approver(app: Application) : AndroidViewModel(app) {
 
     /** Custom Tab からの戻り。ブロブを取って復号し、保存を Activity に頼む。 */
     fun onDevicePaired(deviceId: String, token: String) {
+        if (!deviceId.matches(Regex("[A-Za-z0-9_-]{16,32}")) || !token.matches(Regex("[A-Za-z0-9_-]{32,64}"))) {
+            _state.value = _state.value.copy(error = "登録の戻り値が不正です")
+            return
+        }
         val pair = enrollPair ?: run {
             _state.value = _state.value.copy(
                 error = "登録用の鍵がありません。「端末を登録」からやり直してください",
@@ -157,7 +161,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
             _state.value = _state.value.copy(
                 phase = Phase.Unlocked,
                 sealPending = null,
-                keys = pending.keys.map { OpenKey(it.fingerprint, it.label, it.secret) },
+                keyCount = pending.keys.size,
                 notice = "この端末を登録しました（鍵 ${pending.keys.size} 個）",
             )
             registerPushIfAny()
@@ -180,7 +184,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(unlockRequested = false)
     }
 
-    /** 生体認証が通った Cipher で保存済みの端末情報を開く。 */
+    /** 生体認証が通った Cipher で保存済みの端末情報を開く。鍵素材はメモリに残さない。 */
     fun unlockWith(cipher: Cipher) {
         try {
             val device = store.open(cipher)
@@ -188,14 +192,14 @@ class Approver(app: Application) : AndroidViewModel(app) {
             _state.value = _state.value.copy(
                 phase = Phase.Unlocked,
                 unlockRequested = false,
-                keys = device.keys.map { OpenKey(it.fingerprint, it.label, it.secret) },
+                keyCount = device.keys.size,
                 error = null,
                 notice = null,
             )
             registerPushIfAny()
             startPolling()
         } catch (e: Exception) {
-            _state.value = _state.value.copy(unlockRequested = false, error = store.describe(e))
+            handleOpenFailure(e)
         }
     }
 
@@ -207,11 +211,37 @@ class Approver(app: Application) : AndroidViewModel(app) {
         poller?.cancel()
         poller = null
         _state.value = _state.value.copy(
-            phase = Phase.Locked,
-            keys = emptyList(),
+            // 未登録なら解錠画面ではなく登録画面に戻す（行き止まりにしない）。
+            phase = if (store.hasEnrollment()) Phase.Locked else Phase.NeedsEnrollment,
+            keyCount = 0,
             requests = emptyList(),
             notice = null,
             unlockRequested = false,
+            signPending = null,
+        )
+    }
+
+    /** 鍵が無効化された・blob が無い、は登録からやり直す。 */
+    private fun handleOpenFailure(e: Exception) {
+        val message = store.describe(e)
+        if (e is android.security.keystore.KeyPermanentlyInvalidatedException || !store.hasEnrollment()) {
+            store.clear()
+            poller?.cancel()
+            poller = null
+            _state.value = _state.value.copy(
+                phase = Phase.NeedsEnrollment,
+                keyCount = 0,
+                requests = emptyList(),
+                unlockRequested = false,
+                signPending = null,
+                error = message,
+            )
+            return
+        }
+        _state.value = _state.value.copy(
+            unlockRequested = false,
+            signPending = null,
+            error = message,
         )
     }
 
@@ -221,34 +251,61 @@ class Approver(app: Application) : AndroidViewModel(app) {
             runCatching { api.pending() }
                 .onSuccess { res -> _state.value = _state.value.copy(requests = res.requests, error = null) }
                 .onFailure { e ->
-                    if (e is work.chromoly.rga.data.ApiException && e.code == 401) {
-                        lock()
-                        _state.value = _state.value.copy(error = "登録が取り消されています。端末を登録し直してください")
-                    }
+                    if (e is work.chromoly.rga.data.ApiException && e.code == 401) tokenRejected()
                 }
         }
     }
 
-    fun approve(request: PendingRequest) {
+    /** サーバがトークンを受け付けない = 登録が消えた。やり直しに戻す。 */
+    private fun tokenRejected() {
+        poller?.cancel()
+        poller = null
+        store.clear()
+        _state.value = _state.value.copy(
+            phase = Phase.NeedsEnrollment,
+            keyCount = 0,
+            requests = emptyList(),
+            error = "登録が取り消されました。端末を登録し直してください",
+        )
+    }
+
+    /** 承認ボタン。署名は生体認証の後で行う（前面に置かれただけでは署名できない）。 */
+    fun requestSign(request: PendingRequest) {
+        if (_state.value.busy || _state.value.signPending != null) return
+        if (request.mode != "digest") {
+            _state.value = _state.value.copy(error = "この要求は data モードです（このアプリは未対応）")
+            return
+        }
+        _state.value = _state.value.copy(signPending = request, error = null)
+    }
+
+    fun signCancelled() {
+        _state.value = _state.value.copy(signPending = null)
+    }
+
+    fun signFailed(message: String) {
+        _state.value = _state.value.copy(signPending = null, error = message)
+    }
+
+    /** 生体認証が通った Cipher で鍵を開き、その場で署名して閉じる。 */
+    fun signWith(cipher: Cipher, request: PendingRequest) {
         val api = api ?: return
-        if (_state.value.busy) return
         viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, error = null)
+            _state.value = _state.value.copy(busy = true, signPending = null, error = null)
             try {
-                if (request.mode != "digest") {
-                    throw IllegalStateException("この要求は data モードです（このアプリは未対応）")
-                }
+                val device = store.open(cipher)
                 val digest = B64.decode(request.digestB64)
                 if (digest.size != 32) throw IllegalStateException("digest の長さが不正です")
-                val key = _state.value.keys.firstOrNull {
+                val key = device.keys.firstOrNull {
                     it.fingerprint.equals(request.keyFingerprint, ignoreCase = true)
-                } ?: throw IllegalStateException("この鍵は解錠されていません")
+                } ?: throw IllegalStateException("この鍵は端末にありません")
                 val signature = Pgp.signDigest(Pgp.readSecret(key.secret), digest)
                 api.sign(request.id, B64.encode(signature))
                 _state.value = _state.value.copy(busy = false, notice = "署名しました")
                 refresh()
             } catch (e: Exception) {
-                _state.value = _state.value.copy(busy = false, error = e.message ?: e.javaClass.simpleName)
+                _state.value = _state.value.copy(busy = false)
+                handleOpenFailure(e)
             }
         }
     }
@@ -274,7 +331,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
                     .onSuccess { res -> _state.value = _state.value.copy(requests = res.requests) }
                     .onFailure { e ->
                         if (e is work.chromoly.rga.data.ApiException && e.code == 401) {
-                            lock()
+                            tokenRejected()
                             return@launch
                         }
                     }

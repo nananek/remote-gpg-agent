@@ -53,6 +53,9 @@ class MainActivity : FragmentActivity() {
                 LaunchedEffect(state.sealPending) {
                     state.sealPending?.let { promptEncrypt(it) }
                 }
+                LaunchedEffect(state.signPending) {
+                    state.signPending?.let { promptSign(it) }
+                }
                 RgaApp(vm, onEnroll = { startEnrollment() })
             }
         }
@@ -124,6 +127,20 @@ class MainActivity : FragmentActivity() {
             ContextCompat.getMainExecutor(this),
             callback(onCipher = { vm.unlockWith(it) }, onError = { vm.unlockFailed(it) }),
         ).authenticate(promptInfo("解錠"), BiometricPrompt.CryptoObject(cipher))
+    }
+
+    private fun promptSign(request: work.chromoly.rga.data.PendingRequest) {
+        val cipher = try {
+            store.decryptCipher()
+        } catch (e: Exception) {
+            vm.signFailed(store.describe(e))
+            return
+        }
+        BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            callback(onCipher = { vm.signWith(it, request) }, onError = { vm.signFailed(it) }),
+        ).authenticate(promptInfo("署名を承認"), BiometricPrompt.CryptoObject(cipher))
     }
 
     private fun promptEncrypt(pending: StoredDevice) {
