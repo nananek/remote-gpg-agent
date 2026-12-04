@@ -208,4 +208,12 @@ export const api = {
 
   enrollDevice: (body: { label: string; blobB64: string; keyIds: string[] }) =>
     call<{ deviceId: string; token: string; expiresAt: string }>('POST', '/api/v1/device/enroll', body),
+
+  devices: () =>
+    call<{ devices: { deviceId: string; label: string; createdAt: string; pending: boolean }[] }>(
+      'GET',
+      '/api/v1/devices',
+    ),
+
+  deleteDevice: (id: string) => call<{ ok: boolean }>('DELETE', `/api/v1/device/${id}`),
 };

@@ -99,6 +99,8 @@ func (s *Server) handleDeviceEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return
 	}
+	// 取りに来られなかった登録を先に掃除する（トークンは誰も持っていない）。
+	_, _ = store.PrunePendingDevices(r.Context(), s.db, time.Now().UTC())
 	var in protocol.DeviceEnrollRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, protocol.MaxDeviceBlobBytes+4096)).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
@@ -177,6 +179,33 @@ func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, protocol.DeviceBlobResponse{Label: taken.Label, BlobB64: taken.BlobB64})
+}
+
+// handleDeviceList は登録済みの端末を返す（PWA の設定画面で取り消せるように）。
+func (s *Server) handleDeviceList(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.sessionCredential(r); err != nil {
+		writeError(w, http.StatusUnauthorized, "not authenticated")
+		return
+	}
+	now := time.Now().UTC()
+	_, _ = store.PrunePendingDevices(r.Context(), s.db, now)
+	devices, err := store.ListDevices(r.Context(), s.db)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]map[string]any, 0, len(devices))
+	for _, d := range devices {
+		out = append(out, map[string]any{
+			"deviceId":  d.DeviceID,
+			"label":     d.Label,
+			"keyIds":    d.KeyIDs,
+			"createdAt": d.CreatedAt.Format(time.RFC3339),
+			// pending は「まだアプリが取りに来ていない」＝ 登録が終わっていない。
+			"pending": d.BlobB64 != "" && now.Before(d.BlobExpiresAt),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"devices": out})
 }
 
 // handleDeviceDelete は PWA から端末の登録を取り消す（紛失時）。

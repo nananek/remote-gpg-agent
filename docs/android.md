@@ -43,9 +43,13 @@ assetlinks を置いても解けない。
 2. Chrome 上でパスキーを出して PWA を解錠（PRF はブラウザ内で完結）
 3. PWA がデバイス公開鍵へ ECDH(P-256) → HKDF-SHA256 → AES-256-GCM で「解錠中の鍵」を包み、
    `POST /api/v1/device/enroll` に預けて**デバイストークン**を受け取る（サーバは中身を読めない）
-4. PWA が「アプリに戻る」ボタンを出し、押すと `work.chromoly.rga:/paired#<deviceId>.<token>` を開く
-   （非同期の `location` 書き換えは Chrome が外部スキームとして黙って捨てるので、必ず操作から開く）
+4. PWA が「アプリに戻る」ボタンを出し、押すと `work.chromoly.rga://paired#<deviceId>.<token>` を開く
+   （非同期の `location` 書き換えは Chrome が外部スキームとして黙って捨てるので、必ず操作から開く。
+   またカスタムスキームは authority の形でないと `android:host` に一致しない）
 5. アプリがその intent を受け、トークンで自分のブロブを取得・復号し、Keystore の AES 鍵で包み直す
+
+取りに来られなかった登録（2 分で期限切れ）は、トークンがアプリに渡っていないので使えない。
+`device/enroll` と `GET /api/v1/devices` のたびに掃除し、PWA の設定から個別に取り消せる。
 
 ブロブを URL に載せずサーバに 2 分だけ置くのは、armored 鍵が複数あると URL が長くなりすぎるため。
 URL フラグメント（`#device=`）はサーバに送られない。

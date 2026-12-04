@@ -61,6 +61,37 @@ func FindDeviceByTokenHash(_ context.Context, s *Store, hash string) (Device, er
 	return found, nil
 }
 
+// PrunePendingDevices は、ブロブが期限切れのまま取りに来られなかった登録を消す。
+// トークンは PWA の画面にしか渡らず、アプリには届いていないので、その登録は
+// 誰も使えない。放っておくと失敗した登録が溜まるだけなので掃除する。
+func PrunePendingDevices(_ context.Context, s *Store, now time.Time) (int, error) {
+	removed := 0
+	err := s.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bDev)
+		var stale [][]byte
+		if err := forEach(b, func(key, raw []byte) error {
+			var d Device
+			if err := jsonUnmarshal(raw, &d); err != nil {
+				return err
+			}
+			if d.BlobB64 != "" && !now.Before(d.BlobExpiresAt) {
+				stale = append(stale, append([]byte(nil), key...))
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, key := range stale {
+			if err := b.Delete(key); err != nil {
+				return err
+			}
+			removed++
+		}
+		return nil
+	})
+	return removed, err
+}
+
 func ListDevices(_ context.Context, s *Store) ([]Device, error) {
 	out := make([]Device, 0, 4)
 	err := s.View(func(tx *bolt.Tx) error {

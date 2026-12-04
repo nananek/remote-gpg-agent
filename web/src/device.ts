@@ -30,7 +30,9 @@ export function parseDeviceHash(hash: string): DeviceRequest | null {
 }
 
 export function deviceReturnUrl(deviceId: string, token: string): string {
-  return `work.chromoly.rga:/paired#${deviceId}.${token}`;
+  // カスタムスキームは authority の形（//host）でないと Android の intent-filter に
+  // 一致しない。`scheme:/paired` だと host が無く、android:host="paired" に当たらない。
+  return `work.chromoly.rga://paired#${deviceId}.${token}`;
 }
 
 export async function sealForDevice(spki: Uint8Array): Promise<string> {

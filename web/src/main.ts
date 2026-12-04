@@ -103,7 +103,7 @@ async function deny(request: PendingRequest): Promise<void> {
   }
 }
 
-async function showSettings(): Promise<void> {
+async function showSettings(notice = ''): Promise<void> {
   stopPolling();
   let status = { webpush: false, discord: false };
   try {
@@ -111,8 +111,26 @@ async function showSettings(): Promise<void> {
   } catch {
     /* 通知 API が落ちていても設定画面自体は開く */
   }
+  let devices: { deviceId: string; label: string; createdAt: string; pending: boolean }[] = [];
+  try {
+    devices = (await api.devices()).devices ?? [];
+  } catch {
+    /* 一覧が取れなくても他の設定は使える */
+  }
   renderSettings({
     keys: state.keys,
+    devices,
+    deviceNotice: notice,
+    onDeleteDevice: (id) => {
+      const el = document.querySelector('#device-msg');
+      if (el) el.textContent = '取り消しています…';
+      api
+        .deleteDevice(id)
+        .then(() => showSettings('端末の登録を取り消しました'))
+        .catch((err) => {
+          if (el) el.textContent = (err as Error).message;
+        });
+    },
     pushSubscribed: status.webpush,
     pushPermission: pushPermission(),
     discordEnabled: status.discord,

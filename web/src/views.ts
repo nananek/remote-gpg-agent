@@ -295,7 +295,6 @@ export function renderApprove(params: {
       if (r) params.onDeny(r);
     }));
   root().querySelector<HTMLButtonElement>('#settings')!.addEventListener('click', params.onSettings);
-
   updateCountdowns();
   startCountdowns();
 }
@@ -328,6 +327,9 @@ export function renderSettings(params: {
   onTestDiscord: () => void;
   pushSubscribed: boolean;
   pushPermission: NotificationPermission | 'unsupported';
+  devices: { deviceId: string; label: string; createdAt: string; pending: boolean }[];
+  deviceNotice?: string;
+  onDeleteDevice: (id: string) => void;
   discordEnabled: boolean;
   soundEnabled: boolean;
   onToggleSound: () => void;
@@ -379,6 +381,22 @@ export function renderSettings(params: {
       <button id="add-device">QR を表示して追加</button>
     </div>
     <div class="card">
+      <h2>登録済みの端末</h2>
+      <p class="meta">キーを持たせた端末の一覧です。失くした端末はここで取り消してください。</p>
+      ${params.devices.length === 0
+        ? '<p class="meta">登録された端末はありません。</p>'
+        : params.devices
+            .map(
+              (d) => `
+          <div class="row" style="align-items:center;gap:12px;margin-bottom:8px">
+            <span class="meta" style="flex:1;word-break:break-all">${escapeHtml(d.label)} / ${escapeHtml(d.createdAt)}${d.pending ? '（受け渡し待ち）' : ''}</span>
+            <button class="quiet" data-device-del="${escapeHtml(d.deviceId)}" style="flex:none;width:auto">取り消す</button>
+          </div>`,
+            )
+            .join('')}
+      <p class="meta" id="device-msg" role="status">${escapeHtml(params.deviceNotice ?? '')}</p>
+    </div>
+    <div class="card">
       <h2>鍵を追加</h2>
       <label for="key-label">ラベル</label>
       <input id="key-label" value="arch-pkg" />
@@ -416,6 +434,9 @@ export function renderSettings(params: {
   document.querySelector<HTMLButtonElement>('#sound-toggle')?.addEventListener('click', params.onToggleSound);
   btn('add-passkey').addEventListener('click', () => params.onAddPasskey(val('passkey-label') || '予備のパスキー'));
   btn('add-device').addEventListener('click', params.onAddDevice);
+  root().querySelectorAll<HTMLButtonElement>('[data-device-del]').forEach((b) =>
+    b.addEventListener('click', () => params.onDeleteDevice(b.dataset.deviceDel!)),
+  );
   btn('add-key').addEventListener('click', () =>
     params.onAddKey({ label: val('key-label') || 'key2', name: val('key-name'), email: val('key-email') }));
   btn('restore').addEventListener('click', () =>

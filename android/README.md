@@ -34,6 +34,8 @@ OpenPGP.js 製の鍵を使う。
 ## サーバ側
 
 - 登録は `POST /api/v1/device/enroll`（PWA のセッションで認可）。包んだ鍵とデバイストークンを預かる。
+- `GET /api/v1/devices` で登録済みの端末、`DELETE /api/v1/device/{id}` で取り消し。
+  取りに来られなかった登録は期限切れで自動的に掃除される。
 - アプリは `GET /api/v1/device/{id}/blob` を Bearer で 1 回だけ取りに来る（2 分で失効）。
 - 承認 API はセッション Cookie かデバイストークンのどちらでも通る。
 - 通知は FCM（`RGA_FCM_CREDENTIALS`）。未設定でも承認・一覧は動く。
