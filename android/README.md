@@ -33,8 +33,7 @@ OpenPGP.js 製の鍵を使う。
 
 ## サーバ側
 
-- パスキーの origin は `android:apk-key-hash:<base64url(sha256(署名証明書))>`。
-  サーバは `RGA_ANDROID_ORIGINS` で受け入れる。
-- `https://<host>/.well-known/assetlinks.json` が `RGA_ANDROID_PACKAGE` と
-  `RGA_ANDROID_CERT_SHA256` から返る。
+- 登録は `POST /api/v1/device/enroll`（PWA のセッションで認可）。包んだ鍵とデバイストークンを預かる。
+- アプリは `GET /api/v1/device/{id}/blob` を Bearer で 1 回だけ取りに来る（2 分で失効）。
+- 承認 API はセッション Cookie かデバイストークンのどちらでも通る。
 - 通知は FCM（`RGA_FCM_CREDENTIALS`）。未設定でも承認・一覧は動く。

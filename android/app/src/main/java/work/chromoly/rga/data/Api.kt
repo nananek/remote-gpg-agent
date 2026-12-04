@@ -19,6 +19,9 @@ import java.util.concurrent.TimeUnit
 class Api(baseUrl: String) {
     val base: String = baseUrl.trim().trimEnd('/')
 
+    /** 端末のデバイストークン。解錠後に設定する。 */
+    var token: String? = null
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -40,10 +43,13 @@ class Api(baseUrl: String) {
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    private fun request(path: String): Request.Builder =
-        Request.Builder()
+    private fun request(path: String): Request.Builder {
+        val b = Request.Builder()
             .url(base + path)
             .header("x-rga-client", "android")
+        token?.let { b.header("authorization", "Bearer $it") }
+        return b
+    }
 
     private fun body(text: String?) = (text ?: "").toRequestBody("application/json".toMediaType())
 
@@ -146,6 +152,10 @@ class Api(baseUrl: String) {
         call("POST", "/api/v1/requests/$id/deny", payload)
     }
 
+    /** 登録時に PWA が預けた自分のブロブを取る（1 回だけ）。 */
+    suspend fun deviceBlob(deviceId: String): DeviceBlob =
+        json.decodeFromString(call("GET", "/api/v1/device/$deviceId/blob"))
+
     /** 通知に使う FCM トークンを登録する（サーバ側は /api/v1/push/fcm）。 */
     suspend fun registerFcm(token: String, label: String) {
         val payload = json.encodeToString(
@@ -160,3 +170,6 @@ class Api(baseUrl: String) {
 }
 
 class ApiException(message: String, val code: Int) : Exception(message)
+
+@kotlinx.serialization.Serializable
+data class DeviceBlob(val label: String = "", val blobB64: String = "")

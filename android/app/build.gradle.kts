@@ -38,8 +38,8 @@ android {
         applicationId = "work.chromoly.rga"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 4
+        versionName = "0.2.1"
     }
 
     if (keystoreProperties.isNotEmpty()) {
@@ -97,8 +97,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.bouncycastle.prov)
     implementation(libs.bouncycastle.pg)
-    implementation(libs.androidx.credentials)
-    implementation(libs.androidx.credentials.play)
+    implementation(libs.androidx.browser)
+    implementation(libs.androidx.biometric)
     implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)

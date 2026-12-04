@@ -70,6 +70,30 @@ export function renderSetup(params: {
   });
 }
 
+/** 端末（Android アプリ）へ鍵を渡す確認。Custom Tab のコールバックから開かれる。 */
+export function renderDeviceConfirm(params: {
+  keys: { label: string; fingerprint: string }[];
+  onConfirm: () => void;
+  onCancel: () => void;
+}): void {
+  const rows = params.keys
+    .map(
+      (k) => `<li><strong>${escapeHtml(k.label)}</strong><br><span class="meta">${escapeHtml(k.fingerprint)}</span></li>`,
+    )
+    .join('');
+  root().innerHTML = `
+    ${header('端末を追加', 'Android アプリに、いま解錠中の鍵を渡します。')}
+    <div class="card">
+      <p class="meta">アプリから開かれました。続けると、鍵はアプリの公開鍵で包まれ、2 分で消える受け渡し用の置き場に預けられます。サーバは中身を復号できません。</p>
+      <ul class="pair-keys">${rows}</ul>
+      <button class="primary" id="device-ok">この端末に渡す</button>
+      <button id="device-cancel">やめる</button>
+      <p class="error" id="err"></p>
+    </div>`;
+  root().querySelector<HTMLButtonElement>('#device-ok')!.addEventListener('click', params.onConfirm);
+  root().querySelector<HTMLButtonElement>('#device-cancel')!.addEventListener('click', params.onCancel);
+}
+
 export function renderUnlock(params: { onUnlock: () => void; credentialCount: number }): void {
   root().innerHTML = `
     ${header('ロック中', 'Face ID で解錠すると、承認待ちの要求が表示されます。')}

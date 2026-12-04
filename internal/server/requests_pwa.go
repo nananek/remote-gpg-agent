@@ -41,30 +41,10 @@ func previewDataB64(dataB64 string, maxBytes int) string {
 	return base64.StdEncoding.EncodeToString(raw)
 }
 
-// credentialCanSign は、セッションの credential がその fingerprint の鍵を
-// 解錠できるか（= その鍵の envelope を持っているか）を返す。
-// 署名要求のペイロードは鍵の持ち主だけに見せる。
-func (s *Server) credentialCanSign(r *http.Request, credID, fingerprint string) bool {
-	keyID := protocol.KeyIDFromFingerprint(fingerprint)
-	if keyID == "" {
-		return false
-	}
-	ids, err := store.KeyIDsForCredential(r.Context(), s.db, credID)
-	if err != nil {
-		return false
-	}
-	return ids[keyID]
-}
-
 func (s *Server) handlePendingRequests(w http.ResponseWriter, r *http.Request) {
-	credID, err := s.sessionCredential(r)
+	p, err := s.principalFor(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
-		return
-	}
-	allowed, err := store.KeyIDsForCredential(r.Context(), s.db, credID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	rows, err := store.ListPending(r.Context(), s.db)
@@ -74,7 +54,7 @@ func (s *Server) handlePendingRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]protocol.PendingSignRequest, 0, len(rows))
 	for _, row := range rows {
-		if !allowed[protocol.KeyIDFromFingerprint(row.KeyFingerprint)] {
+		if !p.Keys[protocol.KeyIDFromFingerprint(row.KeyFingerprint)] {
 			continue
 		}
 		out = append(out, protocol.PendingSignRequest{
@@ -96,7 +76,7 @@ func (s *Server) handlePendingRequests(w http.ResponseWriter, r *http.Request) {
 // handleRequestData は承認時にだけデータ本体を返す。一覧 API に本体を
 // 載せると、PWA の 3 秒ポーリングが数十 MB のダウンロードを繰り返してしまう。
 func (s *Server) handleRequestData(w http.ResponseWriter, r *http.Request) {
-	credID, err := s.sessionCredential(r)
+	p, err := s.principalFor(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return
@@ -108,7 +88,7 @@ func (s *Server) handleRequestData(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown request")
 		return
 	}
-	if !s.credentialCanSign(r, credID, row.KeyFingerprint) {
+	if !p.canSign(row.KeyFingerprint) {
 		writeError(w, http.StatusNotFound, "unknown request")
 		return
 	}
@@ -121,7 +101,7 @@ func (s *Server) handleRequestData(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
-	credID, err := s.sessionCredential(r)
+	p, err := s.principalFor(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return
@@ -140,7 +120,7 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown request")
 		return
 	}
-	if !s.credentialCanSign(r, credID, row.KeyFingerprint) {
+	if !p.canSign(row.KeyFingerprint) {
 		writeError(w, http.StatusNotFound, "unknown request")
 		return
 	}
@@ -173,7 +153,7 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeny(w http.ResponseWriter, r *http.Request) {
-	credID, err := s.sessionCredential(r)
+	p, err := s.principalFor(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return
@@ -191,7 +171,7 @@ func (s *Server) handleDeny(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown request")
 		return
 	}
-	if !s.credentialCanSign(r, credID, row.KeyFingerprint) {
+	if !p.canSign(row.KeyFingerprint) {
 		writeError(w, http.StatusNotFound, "unknown request")
 		return
 	}

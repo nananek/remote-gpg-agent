@@ -9,25 +9,52 @@ PWA の Service Worker が差し替わると承認 UI ごと偽装されうる�
 
 ## なぜ WebView ではないか
 
-WebView に WebAuthn が無いので、パスキーはどのみち native（Credential Manager）で取ることになる。
-JS 側の `navigator.credentials` を差し替える作りは、結局ネイティブの橋と、
-`android:apk-key-hash:` origin の受け入れをサーバに要求する。ならば暗号も native に置く方が
-層が減る。UI は Compose で書き直す（PWA の HTML は持ち込まない）。
+WebView に WebAuthn が無く、ネイティブ（Credential Manager）は後述の理由で使えない。JS 側の
+`navigator.credentials` を差し替えても同じ壁に当たるので、暗号も UI も native に置く。
 
 ## 通信
 
 - エンドポイントは PWA と同じ `https://<host>.<tailnet>.ts.net`（443）。mTLS は使わない
   （8443 のクライアント証明書は `rga client` の識別用）。
-- セッションは Cookie。OkHttp の CookieJar で保持し、`x-rga-client: android` を付ける。
+- 認証はデバイストークン（下記）。`x-rga-client: android` を付ける。
 - 証明書は Tailscale の公開証明書なので、端末の標準トラストで足りる。
 
-## 認証（パスキー + PRF）
+## 認証（デバイス鍵。パスキーは PWA のまま）
 
-- `androidx.credentials` の `CreatePublicKeyCredential` / `GetPublicKeyCredential`。
-- `clientDataJSON` の origin は `android:apk-key-hash:<base64url(sha256(署名証明書))>` になる。
-  RP ID はホスト名のままなので、**サーバの `RPOrigins` にこの origin を足す**必要がある
-  （署名鍵を変えると origin も変わる）。
-- PRF の `results.first` はサーバに送らない（PWA と同じ）。送るのは `prf.enabled` だけ。
+**Credential Manager は使えない。** GMS は origin の関連付けを `digitalassetlinks.googleapis.com`
+に問い合わせる。つまり Google が `https://<rpId>/.well-known/assetlinks.json` を取得できる
+ことが条件で、tailnet の 100.64/10 には届かない（`[50152] RP ID cannot be validated`）。
+assetlinks を置いても解けない。
+
+**ブラウザ経由も鍵は取れない。** Custom Tab で PWA のパスキーを使うことはできるが（kakeibo の
+ログインと同じ形）、PRF 出力はブラウザの外に出せない。アプリが鍵を開けることはできない。
+
+したがってアプリは **PRF 相当のデバイス鍵**を自分で持つ。サーバは従来どおり暗号文だけ。
+
+| 役目 | 鍵 | 置き場所 |
+| --- | --- | --- |
+| 鍵の引き渡し | EC P-256（公開鍵だけ PWA に渡す） | Android Keystore、非 exportable、生体認証で使用 |
+| 解錠後の保管 | AES-256-GCM | Android Keystore、同上 |
+
+登録（初回だけ）。受け渡しは Custom Tab のコールバックで行う（貼り付けも QR も要らない）:
+
+1. アプリが Keystore に **EC P-256** の鍵を作り（公開鍵だけを外に出す）、
+   `https://<host>/#device=<base64url(SPKI)>` を Custom Tab で開く
+2. Chrome 上でパスキーを出して PWA を解錠（PRF はブラウザ内で完結）
+3. PWA がデバイス公開鍵へ ECDH(P-256) → HKDF-SHA256 → AES-256-GCM で「解錠中の鍵」を包み、
+   `POST /api/v1/device/enroll` に預けて**デバイストークン**を受け取る（サーバは中身を読めない）
+4. PWA が `work.chromoly.rga:/paired#<deviceId>.<token>` へリダイレクトする
+5. アプリがその intent を受け、トークンで自分のブロブを取得・復号し、Keystore の AES 鍵で包み直す
+
+ブロブを URL に載せずサーバに 2 分だけ置くのは、armored 鍵が複数あると URL が長くなりすぎるため。
+URL フラグメント（`#device=`）はサーバに送られない。
+
+
+以後は `Authorization: Bearer <デバイストークン>` で承認 API を叩く。トークンは鍵 ID の集合に
+紐づき、見える要求はその鍵の分だけ（PWA の可視範囲と同じ規則）。
+
+**失ったときは再登録。** パスキーのように認証器から再導出はできない。端末を失えばデバイス鍵も
+消えるので、PWA のバックアップ（パスフレーズ付き .asc）から作り直す。
 
 ## 暗号（native）
 
@@ -69,14 +96,18 @@ OpenPGP のパケット組み立てを実装しなくてよい。`mode=data` の
   （`RGA_KEYSTORE_PROPERTIES` で差し替え可）。
 - リリースは `./publish.sh app-release.apk --push`（`~/fdroid-rga`）。
 
-## サーバ側に要る変更（実装済み）
+## サーバ側に要る変更
 
-1. WebAuthn の `RPOrigins` に Android の origin を追加（`RGA_ANDROID_ORIGINS`、カンマ区切り）。
-2. `/.well-known/assetlinks.json` を配信（`RGA_ANDROID_PACKAGE` / `RGA_ANDROID_CERT_SHA256`）。
-   RP ID と同じホストで返す必要がある（tailscale serve の 443 経由）。
+1. **デバイス登録**（PWA のセッションで認可）: デバイス公開鍵宛のブロブを 2 分だけ預かり、
+   デバイストークンを発行する。ブロブは PWA が包んだ暗号文で、サーバは中身を読めない。
+2. **Bearer 認証**: `/api/v1/requests`（一覧・data・sign・deny）を、セッション Cookie か
+   デバイストークンのどちらでも通す。可視範囲はトークンに紐づく鍵 ID の集合で絞る。
 3. 承認要求の FCM 送信（`internal/server/fcm.go`、HTTP v1 を stdlib で。鍵は
    `RGA_FCM_CREDENTIALS`）。通知に載せるのは目的とクライアント名だけ。
 4. 要求の `clientName` は mTLS 証明書の CN なので、PWA/アプリからの承認には現れない。
+
+`RGA_ANDROID_ORIGINS` と `/.well-known/assetlinks.json` は Credential Manager を試した名残で、
+デバイス鍵方式では使わない（PWA の WebAuthn は従来どおり origin 一致だけで動く）。
 
 ## いまの状態
 
@@ -84,7 +115,9 @@ OpenPGP のパケット組み立てを実装しなくてよい。`mode=data` の
 | --- | --- |
 | 鍵の解錠（HKDF + AES-GCM） | 実装。PWA と同じ式 |
 | digest 署名（32 byte → Ed25519） | 実装。OpenPGP.js の鍵で JVM テスト済み |
-| パスキー（Credential Manager + PRF） | 実装。実機ではまだ通していない |
+| パスキー（Credential Manager + PRF） | **使えない**（実機で `[50152]`。DAL を Google が取得できない）→ 削除した |
+| デバイス鍵の登録（Keystore + 短命ブロブ） | 実装。PWA の ECDH 包みは vitest、アプリの解錠は JVM で署名まで確認済み |
+| Bearer 認証（デバイストークン） | 実装。サーバのテストで登録・取得・署名・可視範囲を確認 |
 | 承認・拒否・一覧・ポーリング | 実装 |
 | FCM 通知 | サーバ送信はテスト済み。端末受け取りは未検証 |
 | 鍵の生成 / バックアップ書き出し / data モード | **未実装**（PWA で行う。data モードは明示的に拒否） |

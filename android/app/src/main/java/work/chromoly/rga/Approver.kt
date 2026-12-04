@@ -11,24 +11,29 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import work.chromoly.rga.auth.Passkeys
 import work.chromoly.rga.crypto.B64
+import work.chromoly.rga.crypto.DeviceEnvelope
+import work.chromoly.rga.crypto.DevicePayload
+import work.chromoly.rga.crypto.DeviceStore
 import work.chromoly.rga.crypto.Pgp
-import work.chromoly.rga.crypto.Vault
+import work.chromoly.rga.crypto.StoredDevice
 import work.chromoly.rga.data.Api
-import work.chromoly.rga.data.Envelope
 import work.chromoly.rga.data.PendingRequest
-import work.chromoly.rga.data.UnsealedKey
+import java.security.KeyPair
+import javax.crypto.Cipher
 
 /**
- * 解錠した鍵はメモリだけに置く。プロセスが死ねば消える（envelope はサーバ、
- * パスキーは認証器にあるので、また解錠すれば戻る）。
+ * 承認クライアントの状態。
+ *
+ * 鍵は Keystore の鍵（生体認証つき）で包んで prefs に置き、解錠中だけメモリに
+ * 平文で持つ。生体認証は Activity 側（BiometricPrompt）が Cipher を通すので、
+ * ここは Cipher を受け取るだけにする。
  */
 class Approver(app: Application) : AndroidViewModel(app) {
 
-    enum class Phase { NeedsServer, Locked, Unlocked }
+    enum class Phase { NeedsServer, NeedsEnrollment, Locked, Unlocked }
 
-    data class OpenKey(val keyId: String, val fingerprint: String, val label: String, val secret: String)
+    data class OpenKey(val fingerprint: String, val label: String, val secret: String)
 
     data class UiState(
         val phase: Phase = Phase.NeedsServer,
@@ -38,24 +43,35 @@ class Approver(app: Application) : AndroidViewModel(app) {
         val busy: Boolean = false,
         val error: String? = null,
         val notice: String? = null,
-        val pushRegistered: Boolean = false,
+        /** Activity に生体認証を頼む合図。 */
+        val unlockRequested: Boolean = false,
+        /** 生体認証が通ったらこれを包んで保存する。 */
+        val sealPending: StoredDevice? = null,
     )
 
     private val prefs = app.getSharedPreferences("rga", Application.MODE_PRIVATE)
+    private val store = DeviceStore(app)
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val _state = MutableStateFlow(UiState(serverUrl = prefs.getString(KEY_URL, "").orEmpty()))
+    private val savedUrl = prefs.getString(KEY_URL, "").orEmpty()
+    private val _state = MutableStateFlow(
+        UiState(
+            serverUrl = savedUrl,
+            phase = when {
+                savedUrl.isEmpty() -> Phase.NeedsServer
+                store.hasEnrollment() -> Phase.Locked
+                else -> Phase.NeedsEnrollment
+            },
+        ),
+    )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var api: Api? = null
     private var poller: Job? = null
+    private var enrollPair: KeyPair? = null
 
     init {
-        val saved = _state.value.serverUrl
-        if (saved.isNotEmpty()) {
-            api = Api(saved)
-            _state.value = _state.value.copy(phase = Phase.Locked)
-        }
+        if (savedUrl.isNotEmpty()) api = Api(savedUrl)
     }
 
     fun setServerUrl(url: String) {
@@ -66,89 +82,148 @@ class Approver(app: Application) : AndroidViewModel(app) {
         }
         prefs.edit().putString(KEY_URL, clean).apply()
         api = Api(clean)
-        _state.value = _state.value.copy(serverUrl = clean, phase = Phase.Locked, error = null, requests = emptyList())
+        _state.value = _state.value.copy(
+            serverUrl = clean,
+            phase = if (store.hasEnrollment()) Phase.Locked else Phase.NeedsEnrollment,
+            error = null,
+            requests = emptyList(),
+        )
+    }
+
+    fun editServer() {
+        _state.value = _state.value.copy(phase = Phase.NeedsServer, error = null, notice = null)
+    }
+
+    fun cancelEdit() {
+        if (_state.value.serverUrl.isNotEmpty()) {
+            _state.value = _state.value.copy(
+                phase = if (store.hasEnrollment()) Phase.Locked else Phase.NeedsEnrollment,
+                error = null,
+            )
+        }
     }
 
     fun dismissError() {
         _state.value = _state.value.copy(error = null, notice = null)
     }
 
-    /** 保存済み URL が違うときの入口。入力欄に戻すだけで、値は消さない。 */
-    fun editServer() {
-        _state.value = _state.value.copy(phase = Phase.NeedsServer, error = null, notice = null)
+    /** Custom Tab で開く登録 URL。デバイス鍵はここで作る（使い捨て）。 */
+    fun enrollUrl(): String? {
+        val base = _state.value.serverUrl
+        if (base.isEmpty()) return null
+        val pair = DeviceEnvelope.generateKeyPair()
+        enrollPair = pair
+        val spki = B64.urlEncode(DeviceEnvelope.publicKeySpki(pair))
+        return "$base/#device=$spki"
     }
 
-    /** URL の編集をやめる。保存済みがあるときだけ解錠画面へ戻る。 */
-    fun cancelEdit() {
-        if (_state.value.serverUrl.isNotEmpty()) {
-            _state.value = _state.value.copy(phase = Phase.Locked, error = null)
+    /** Custom Tab からの戻り。ブロブを取って復号し、保存を Activity に頼む。 */
+    fun onDevicePaired(deviceId: String, token: String) {
+        val pair = enrollPair ?: run {
+            _state.value = _state.value.copy(
+                error = "登録用の鍵がありません。「端末を登録」からやり直してください",
+            )
+            return
         }
-    }
-
-    fun unlock() {
-        val api = api ?: return
-        if (_state.value.busy) return
+        val base = _state.value.serverUrl
+        if (base.isEmpty()) return
         viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, error = null, notice = null)
+            _state.value = _state.value.copy(busy = true, error = null)
             try {
-                val keys = Passkeys(getApplication(), api.base)
-                val options = api.loginOptions()
-                val assertion = keys.login(options.options)
-                api.loginVerify(options.ceremonyId, assertion.responseJson)
-                val vault = api.state()
-                val wrapKeys = mutableMapOf<String, ByteArray>()
-                val opened = vault.envelopes.mapNotNull { env ->
-                    val key = runCatching {
-                        Vault.deriveWrapKey(assertion.prfOutput, B64.decode(env.hkdfSaltB64))
-                    }.getOrElse { return@mapNotNull null }
-                    val meta = vault.keys.firstOrNull { it.keyId == env.keyId } ?: return@mapNotNull null
-                    val plain = runCatching { Vault.open(env, key, meta.fingerprint) }.getOrNull() ?: return@mapNotNull null
-                    val secret = runCatching { json.decodeFromString<UnsealedKey>(plain) }.getOrNull()
-                        ?: return@mapNotNull null
-                    wrapKeys[env.keyId] = key
-                    OpenKey(env.keyId, meta.fingerprint, meta.label, secret.secret)
-                }
-                if (opened.isEmpty()) {
-                    _state.value = _state.value.copy(
-                        busy = false,
-                        phase = Phase.Locked,
-                        error = "このパスキーで開ける鍵がありません（別のパスキーで解錠してください）",
-                    )
-                    return@launch
-                }
+                val client = Api(base).apply { this.token = token }
+                val blob = client.deviceBlob(deviceId)
+                if (blob.blobB64.isEmpty()) throw IllegalStateException("受け渡し用のブロブが空でした")
+                val plain = DeviceEnvelope.decrypt(blob.blobB64, pair.private)
+                val payload = json.decodeFromString(DevicePayload.serializer(), plain)
+                if (payload.keys.isEmpty()) throw IllegalStateException("鍵が入っていませんでした")
+                enrollPair = null
                 _state.value = _state.value.copy(
-                    phase = Phase.Unlocked,
-                    keys = opened,
                     busy = false,
-                    error = null,
-                    notice = "解錠しました（鍵 ${opened.size} 個）",
+                    sealPending = StoredDevice(deviceId = deviceId, token = token, keys = payload.keys),
                 )
-                registerPushIfAny(api)
-                startPolling()
             } catch (e: Exception) {
-                _state.value = _state.value.copy(busy = false, error = e.message ?: e::class.java.simpleName)
+                _state.value = _state.value.copy(busy = false, error = e.message ?: e.javaClass.simpleName)
             }
         }
+    }
+
+    /** 生体認証が通った Cipher で包んで保存し、そのまま解錠状態にする。 */
+    fun onSealed(cipher: Cipher) {
+        val pending = _state.value.sealPending ?: return
+        try {
+            store.save(cipher, pending)
+            enrollPair = null
+            api = Api(_state.value.serverUrl).apply { token = pending.token }
+            _state.value = _state.value.copy(
+                phase = Phase.Unlocked,
+                sealPending = null,
+                keys = pending.keys.map { OpenKey(it.fingerprint, it.label, it.secret) },
+                notice = "この端末を登録しました（鍵 ${pending.keys.size} 個）",
+            )
+            registerPushIfAny()
+            startPolling()
+        } catch (e: Exception) {
+            _state.value = _state.value.copy(sealPending = null, error = store.describe(e))
+        }
+    }
+
+    fun sealFailed(message: String) {
+        _state.value = _state.value.copy(sealPending = null, error = message)
+    }
+
+    fun requestUnlock() {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(unlockRequested = true, error = null)
+    }
+
+    fun onUnlockCancelled() {
+        _state.value = _state.value.copy(unlockRequested = false)
+    }
+
+    /** 生体認証が通った Cipher で保存済みの端末情報を開く。 */
+    fun unlockWith(cipher: Cipher) {
+        try {
+            val device = store.open(cipher)
+            api = Api(_state.value.serverUrl).apply { token = device.token }
+            _state.value = _state.value.copy(
+                phase = Phase.Unlocked,
+                unlockRequested = false,
+                keys = device.keys.map { OpenKey(it.fingerprint, it.label, it.secret) },
+                error = null,
+                notice = null,
+            )
+            registerPushIfAny()
+            startPolling()
+        } catch (e: Exception) {
+            _state.value = _state.value.copy(unlockRequested = false, error = store.describe(e))
+        }
+    }
+
+    fun unlockFailed(message: String) {
+        _state.value = _state.value.copy(unlockRequested = false, error = message)
     }
 
     fun lock() {
         poller?.cancel()
         poller = null
-        viewModelScope.launch { runCatching { api?.logout() } }
-        _state.value = _state.value.copy(phase = Phase.Locked, keys = emptyList(), requests = emptyList(), notice = null)
+        _state.value = _state.value.copy(
+            phase = Phase.Locked,
+            keys = emptyList(),
+            requests = emptyList(),
+            notice = null,
+            unlockRequested = false,
+        )
     }
 
     fun refresh() {
         val api = api ?: return
         viewModelScope.launch {
             runCatching { api.pending() }
-                .onSuccess { res ->
-                    _state.value = _state.value.copy(requests = res.requests, error = null)
-                }
+                .onSuccess { res -> _state.value = _state.value.copy(requests = res.requests, error = null) }
                 .onFailure { e ->
                     if (e is work.chromoly.rga.data.ApiException && e.code == 401) {
                         lock()
-                        _state.value = _state.value.copy(error = "セッションが切れました。もう一度解錠してください")
+                        _state.value = _state.value.copy(error = "登録が取り消されています。端末を登録し直してください")
                     }
                 }
         }
@@ -173,7 +248,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(busy = false, notice = "署名しました")
                 refresh()
             } catch (e: Exception) {
-                _state.value = _state.value.copy(busy = false, error = e.message ?: e::class.java.simpleName)
+                _state.value = _state.value.copy(busy = false, error = e.message ?: e.javaClass.simpleName)
             }
         }
     }
@@ -208,26 +283,18 @@ class Approver(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun registerPushIfAny(api: Api) {
+    private fun registerPushIfAny() {
+        val api = api ?: return
         val token = prefs.getString(KEY_FCM, null) ?: return
         viewModelScope.launch {
             runCatching { api.registerFcm(token, android.os.Build.MODEL ?: "android") }
-                .onSuccess { _state.value = _state.value.copy(pushRegistered = true) }
         }
     }
 
     fun onNewFcmToken(token: String) {
         prefs.edit().putString(KEY_FCM, token).apply()
-        val api = api ?: return
-        if (_state.value.phase != Phase.Unlocked) return
-        registerPushIfAny(api)
+        if (_state.value.phase == Phase.Unlocked) registerPushIfAny()
     }
-
-    private val envelopeSalt = mutableMapOf<String, ByteArray>()
-
-    /** パスキー追加用: いま解錠中の鍵を新しい credential 用に封印し直す（未使用）。 */
-    fun sealFor(prfOutput: ByteArray, envelope: Envelope): ByteArray =
-        Vault.deriveWrapKey(prfOutput, B64.decode(envelope.hkdfSaltB64))
 
     companion object {
         const val KEY_URL = "server_url"

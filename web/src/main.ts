@@ -6,6 +6,7 @@ import {
   busy,
   clearError,
   renderApprove,
+  renderDeviceConfirm,
   renderPairingConfirm,
   renderPairingDone,
   renderPairingError,
@@ -18,12 +19,15 @@ import {
   setError,
 } from './views';
 import { parsePairHash, receiveFromNewDevice, sendToNewDevice } from './pairing/flow';
+import { enrollDevice, parseDeviceHash, type DeviceRequest } from './device';
 import { renderQrSvg } from './pairing/qr';
 import { pushPermission, subscribePush, testPush, unsubscribePush } from './push';
 import { playRequestChime, primeSound, setSoundEnabled, soundEnabled } from './sound';
 
 let polling = 0;
 let renderedKey = '';
+/** アプリから渡されたデバイス公開鍵（解錠後に確認画面を出す）。 */
+let pendingDevice: DeviceRequest | null = null;
 
 /** 直前に描画した要求 ID。解錠直後の一覧（null）では鳴らさない。 */
 let knownRequestIds: Set<string> | null = null;
@@ -305,6 +309,12 @@ async function joinPairing(pair: { pairingId: string; secret: Uint8Array }): Pro
 }
 
 async function boot(): Promise<void> {
+  const device = parseDeviceHash(location.hash);
+  if (device) {
+    // 公開鍵はフラグメントなので履歴に残さない。
+    history.replaceState(null, '', location.pathname + location.search);
+    pendingDevice = device;
+  }
   const pair = parsePairHash(location.hash);
   if (pair) {
     // QR の秘密を URL 履歴に残さない（サーバには元から送られない）。
@@ -336,10 +346,43 @@ async function boot(): Promise<void> {
   }
 }
 
+/** 端末追加（Android アプリ）。解錠済みの鍵をデバイス公開鍵へ包んで預ける。 */
+async function startDeviceEnroll(req: DeviceRequest): Promise<void> {
+  stopPolling();
+  const render = (): void =>
+    renderDeviceConfirm({
+      keys: state.keys.map((k) => ({ label: k.label, fingerprint: k.fingerprint })),
+      onConfirm: () => {
+        busy('鍵を包んでいます');
+        enrollDevice(req.spki)
+          .then((url) => {
+            // Custom Tab のコールバック。アプリが受け取って閉じる。
+            window.location.href = url;
+          })
+          .catch((err) => {
+            render();
+            setError((err as Error).message);
+          });
+      },
+      onCancel: () => {
+        history.replaceState(null, '', location.pathname);
+        if (state.unlocked) void refresh().then(startPolling);
+        else location.reload();
+      },
+    });
+  render();
+}
+
 async function unlockNow(): Promise<void> {
   busy('解錠しています（Face ID）');
   try {
     const failed = await flows.unlock();
+    if (pendingDevice) {
+      const req = pendingDevice;
+      pendingDevice = null;
+      await startDeviceEnroll(req);
+      return;
+    }
     await refresh();
     startPolling();
     if (failed.length > 0) {

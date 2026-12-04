@@ -190,7 +190,7 @@ func (s *Server) notifyFCM(row *store.Request) {
 		"id":         row.ID,
 	}
 	for _, t := range tokens {
-		keys, err := store.KeyIDsForCredential(ctx, s.db, t.CredentialID)
+		keys, err := s.keyIDsForPrincipal(ctx, t.CredentialID)
 		if err != nil || !keys[keyID] {
 			continue
 		}
@@ -209,7 +209,7 @@ func truncate(s string, n int) string {
 }
 
 func (s *Server) handleRegisterFcmToken(w http.ResponseWriter, r *http.Request) {
-	credID, err := s.sessionCredential(r)
+	p, err := s.principalFor(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return
@@ -231,7 +231,7 @@ func (s *Server) handleRegisterFcmToken(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := store.UpsertFcmToken(r.Context(), s.db, store.FcmToken{
-		Token: in.Token, CredentialID: credID, Label: in.Label,
+		Token: in.Token, CredentialID: p.ID, Label: in.Label,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
