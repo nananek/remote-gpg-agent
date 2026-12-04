@@ -47,6 +47,8 @@ services:
     volumes:
       - ./data:/data
       - ./certs:/certs:ro
+      # FCM のサービスアカウント鍵。リポジトリには入れない（.gitignore 済み）。
+      - ./secrets:/secrets:ro
     healthcheck:
       # distroless には shell も curl も無いので、自分で /healthz を叩く
       test: ["CMD", "/rga-server", "healthcheck"]

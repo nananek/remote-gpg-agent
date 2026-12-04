@@ -1,0 +1,49 @@
+package work.chromoly.rga.push
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import work.chromoly.rga.R
+
+/**
+ * 通知は「何の署名か」と「誰からか」までしか載せない。データ本体・digest・
+ * コミットメッセージはサーバから送らない（送られても表示しない）。
+ */
+class RgaMessagingService : FirebaseMessagingService() {
+
+    override fun onNewToken(token: String) {
+        getSharedPreferences("rga", Context.MODE_PRIVATE).edit().putString(KEY_FCM, token).apply()
+    }
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        val purpose = message.data["purpose"].orEmpty().ifEmpty { "署名要求" }
+        val client = message.data["clientName"].orEmpty()
+        val body = if (client.isEmpty()) "$purpose が届いています" else "$client から $purpose"
+
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "承認待ち", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "署名要求が届いたときの通知"
+                },
+            )
+        }
+        val notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Remote GPG Agent")
+            .setContentText(body)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .build()
+        runCatching { manager.notify(message.messageId.hashCode(), notification) }
+    }
+
+    companion object {
+        const val CHANNEL = "approvals"
+        const val KEY_FCM = "fcm_token"
+    }
+}

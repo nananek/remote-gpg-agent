@@ -1,0 +1,27 @@
+AuthorName: nananek
+Categories:
+- Security
+License: MIT
+Name: Remote GPG Agent
+Summary: 署名鍵を端末の外に出さずに承認する
+Description: |
+  remote-gpg-agent の承認クライアントです。
+
+  `git commit -S` や `makepkg --sign` が要求した署名を、パスキーで解錠して
+  承認します。秘密鍵はパスキー（PRF）で封印されてサーバに預かってあるだけで、
+  アプリはそれを解錠し、要求された digest に署名して返します。平文の鍵が
+  サーバに渡ることはありません。
+
+  PWA と違い、コードは APK に固定されます。サーバが配る JavaScript を
+  読み込まないので、配信物が差し替わっても承認画面を偽装できません。
+
+  - 署名対象の digest だけを扱い、大きいデータの内容は端末に送られません
+  - 鍵の生成とバックアップは PWA 側で行います
+  - 通知は Google Play services の FCM を使います（無い端末ではアプリを
+    開いている間だけポーリングします）
+
+  Tailscale 上の自分のサーバ専用で、公開サーバには接続しません。
+SourceCode: https://github.com/nananek/remote-gpg-agent
+IssueTracker: https://github.com/nananek/remote-gpg-agent/issues
+RepoType: git
+Repo: https://github.com/nananek/remote-gpg-agent

@@ -18,6 +18,8 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/push/vapid-public-key", s.handleVapidPublicKey)
 	mux.HandleFunc("POST /api/v1/push/subscribe", s.handleSubscribe)
 	mux.HandleFunc("DELETE /api/v1/push/subscribe", s.handleUnsubscribe)
+	mux.HandleFunc("POST /api/v1/push/fcm", s.handleRegisterFcmToken)
+	mux.HandleFunc("GET /.well-known/assetlinks.json", s.assetLinks)
 	mux.HandleFunc("GET /api/v1/push/status", s.handlePushStatus)
 	mux.HandleFunc("POST /api/v1/push/test", s.handleTestNotification)
 	s.registerAuthRoutes(mux)

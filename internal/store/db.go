@@ -17,6 +17,7 @@ var (
 	bChal    = []byte("challenges")
 	bReqs    = []byte("requests")
 	bPush    = []byte("push")
+	bFcm     = []byte("fcm")
 	bPair    = []byte("pairings")
 	bPairSig = []byte("pairing_signals")
 )
@@ -34,7 +35,7 @@ func Open(path string) (*Store, error) {
 	}
 	s := &Store{db: db}
 	if err := db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{bCreds, bKeys, bFpr, bEnvs, bSess, bChal, bReqs, bPush, bPair, bPairSig} {
+		for _, name := range [][]byte{bCreds, bKeys, bFpr, bEnvs, bSess, bChal, bReqs, bPush, bFcm, bPair, bPairSig} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}

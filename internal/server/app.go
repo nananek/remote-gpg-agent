@@ -23,6 +23,7 @@ type Server struct {
 	wa              webAuthnAPI
 	log             *slog.Logger
 	vapid           vapidKeys
+	fcm             *fcmSender
 	loginLimiter    *tokenBucket
 	registerLimiter *tokenBucket
 	pairLimiter     *tokenBucket
@@ -33,10 +34,11 @@ func New(cfg *Config, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	origins := append([]string{cfg.Origin}, cfg.AndroidOrigins...)
 	wa, err := webauthn.New(&webauthn.Config{
 		RPID:          cfg.RPID,
 		RPDisplayName: cfg.RPName,
-		RPOrigins:     []string{cfg.Origin},
+		RPOrigins:     origins,
 	})
 	if err != nil {
 		db.Close()
@@ -48,8 +50,17 @@ func New(cfg *Config, log *slog.Logger) (*Server, error) {
 	if cfg.PairingTTL <= 0 {
 		cfg.PairingTTL = protocol.PairingTTL
 	}
+	var fcm *fcmSender
+	if cfg.FCMCredentials != "" {
+		var err error
+		fcm, err = loadFcmSender(cfg.FCMCredentials)
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	return &Server{
-		cfg: cfg, db: db, wa: wa, log: log,
+		cfg: cfg, db: db, wa: wa, log: log, fcm: fcm,
 		vapid:           vapidKeys{subject: cfg.VAPIDSubject, public: cfg.VAPIDPublic, private: cfg.VAPIDPrivate},
 		loginLimiter:    newTokenBucket(60, 60),
 		registerLimiter: newTokenBucket(30, 30),

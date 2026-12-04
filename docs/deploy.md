@@ -168,6 +168,52 @@ rga ping     # {"mode":"client","ok":true}
 `https://<host>.<tailnet>.ts.net` を開いてパスキー作成 → 鍵生成 → バックアップ保存。
 サーバに平文鍵は渡らない。`/srv/rga/data/rga.db`（bbolt）には envelope しか入らない。
 
+## 9. Android アプリ（Remote GPG Agent）
+
+PWA の代わりに使う承認クライアント。applicationId は `work.chromoly.rga`。
+
+1. アプリの署名証明書から 2 つの値を作る（`keytool -list -v -keystore …` の SHA256）:
+
+```sh
+# コロン区切り（assetlinks 用）
+1E:92:FA:…:0F:B4
+# 同じ値を base64url にしたもの（WebAuthn の origin 用）
+HpL6BtGe1rZ-7mhzObl52O-H5TdUnCO4DvYrE9RED7Q
+```
+
+2. `rga.env` に追記する:
+
+```
+RGA_ANDROID_ORIGINS=android:apk-key-hash:HpL6BtGe1rZ-7mhzObl52O-H5TdUnCO4DvYrE9RED7Q
+RGA_ANDROID_PACKAGE=work.chromoly.rga
+RGA_ANDROID_CERT_SHA256=1E:92:FA:…:0F:B4
+RGA_FCM_CREDENTIALS=/secrets/fcm.json
+```
+
+`RGA_ANDROID_ORIGINS` はカンマ区切りで複数可。**署名鍵を替えると origin も
+assetlinks も変わる**ので、両方を同時に更新する（古い origin を残すと、旧 APK が
+そのまま承認できてしまう）。
+
+3. FCM のサービスアカウント鍵を置く（リポジトリには入れない）:
+
+```sh
+mkdir -p /srv/rga/secrets
+install -m 600 -o 65532 -g 65532 fcm.json /srv/rga/secrets/fcm.json
+```
+
+コンテナは `nonroot`(65532) で動くので、所有者を合わせないと読めない。compose は
+`./secrets:/secrets:ro` で渡す。
+
+4. 確認:
+
+```sh
+curl -s https://<host>.<tailnet>.ts.net/.well-known/assetlinks.json | head -c 200
+# パッケージ名と指紋が返る（未設定なら 404）
+```
+
+Android の Credential Manager は、この URL が **RP ID と同じホスト**から
+`application/json` で返ることを要求する（tailscale serve の 443 経由で届くこと）。
+
 ## トラブルシュート
 
 | 症状 | 原因 | 対処 |

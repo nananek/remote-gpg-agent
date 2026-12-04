@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nananek/remote-gpg-agent/internal/protocol"
@@ -27,6 +28,14 @@ type Config struct {
 	VAPIDPublic    string
 	VAPIDPrivate   string
 	DiscordWebhook string // 任意。設定時は署名要求を Discord にも通知する
+	// Android アプリ（work.chromoly.rga）からのパスキーは origin が
+	// android:apk-key-hash:<...> になる。WebAuthn はこの値を追加で受け入れる。
+	AndroidOrigins []string
+	// assetlinks.json に載せるアプリの同一性（未設定なら配信しない）。
+	AndroidPackage    string
+	AndroidCertSHA256 string
+	// FCM のサービスアカウント JSON。未設定なら FCM 通知は送らない。
+	FCMCredentials string
 	PollInterval   time.Duration
 	PollDeadline   time.Duration
 	RequestTTL     time.Duration
@@ -41,24 +50,28 @@ func Load() (*Config, error) {
 		return def
 	}
 	c := &Config{
-		DataDir:        get("RGA_DATA_DIR", "data"),
-		WebAddr:        get("RGA_WEB_ADDR", "127.0.0.1:3080"),
-		ClientAddr:     get("RGA_CLIENT_ADDR", "0.0.0.0:8443"),
-		Origin:         os.Getenv("RGA_ORIGIN"),
-		RPID:           os.Getenv("RGA_RPID"),
-		RPName:         get("RGA_RP_NAME", "remote-gpg-agent"),
-		TLSCert:        os.Getenv("RGA_TLS_CERT"),
-		TLSKey:         os.Getenv("RGA_TLS_KEY"),
-		TLSCA:          os.Getenv("RGA_TLS_CA"),
-		BootstrapToken: os.Getenv("RGA_BOOTSTRAP_TOKEN"),
-		VAPIDSubject:   get("RGA_VAPID_SUBJECT", "mailto:admin@example.com"),
-		VAPIDPublic:    os.Getenv("RGA_VAPID_PUBLIC"),
-		VAPIDPrivate:   os.Getenv("RGA_VAPID_PRIVATE"),
-		DiscordWebhook: os.Getenv("RGA_DISCORD_WEBHOOK"),
-		PollInterval:   time.Second,
-		PollDeadline:   50 * time.Second,
-		RequestTTL:     time.Duration(protocol.RequestTTLSec) * time.Second,
-		PairingTTL:     protocol.PairingTTL,
+		DataDir:           get("RGA_DATA_DIR", "data"),
+		WebAddr:           get("RGA_WEB_ADDR", "127.0.0.1:3080"),
+		ClientAddr:        get("RGA_CLIENT_ADDR", "0.0.0.0:8443"),
+		Origin:            os.Getenv("RGA_ORIGIN"),
+		RPID:              os.Getenv("RGA_RPID"),
+		RPName:            get("RGA_RP_NAME", "remote-gpg-agent"),
+		TLSCert:           os.Getenv("RGA_TLS_CERT"),
+		TLSKey:            os.Getenv("RGA_TLS_KEY"),
+		TLSCA:             os.Getenv("RGA_TLS_CA"),
+		BootstrapToken:    os.Getenv("RGA_BOOTSTRAP_TOKEN"),
+		VAPIDSubject:      get("RGA_VAPID_SUBJECT", "mailto:admin@example.com"),
+		VAPIDPublic:       os.Getenv("RGA_VAPID_PUBLIC"),
+		VAPIDPrivate:      os.Getenv("RGA_VAPID_PRIVATE"),
+		DiscordWebhook:    os.Getenv("RGA_DISCORD_WEBHOOK"),
+		AndroidOrigins:    splitList(os.Getenv("RGA_ANDROID_ORIGINS")),
+		AndroidPackage:    os.Getenv("RGA_ANDROID_PACKAGE"),
+		AndroidCertSHA256: os.Getenv("RGA_ANDROID_CERT_SHA256"),
+		FCMCredentials:    os.Getenv("RGA_FCM_CREDENTIALS"),
+		PollInterval:      time.Second,
+		PollDeadline:      50 * time.Second,
+		RequestTTL:        time.Duration(protocol.RequestTTLSec) * time.Second,
+		PairingTTL:        protocol.PairingTTL,
 	}
 	if v := os.Getenv("RGA_REQUEST_TTL_SEC"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -87,4 +100,19 @@ func Load() (*Config, error) {
 		fmt.Fprintf(os.Stderr, "rga-server: generated bootstrap token: %s\n", c.BootstrapToken)
 	}
 	return c, nil
+}
+
+// splitList はカンマ区切りの環境変数を、空要素を落として返す。
+func splitList(v string) []string {
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	parts := strings.Split(v, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

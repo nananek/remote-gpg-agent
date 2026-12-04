@@ -1,0 +1,162 @@
+package work.chromoly.rga.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
+
+/**
+ * rga-server の PWA 面（443）をそのまま使う。セッションは Cookie なので
+ * OkHttp の CookieJar に預け、mTLS は使わない（証明書はマシン client 用）。
+ */
+class Api(baseUrl: String) {
+    val base: String = baseUrl.trim().trimEnd('/')
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+
+    private val cookieJar = object : CookieJar {
+        private val store = mutableMapOf<String, List<Cookie>>()
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            store[url.host] = cookies
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> = store[url.host].orEmpty()
+    }
+
+    private val client = OkHttpClient.Builder()
+        .cookieJar(cookieJar)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
+    private fun request(path: String): Request.Builder =
+        Request.Builder()
+            .url(base + path)
+            .header("x-rga-client", "android")
+
+    private fun body(text: String?) = (text ?: "").toRequestBody("application/json".toMediaType())
+
+    private suspend fun call(method: String, path: String, payload: String? = null, headers: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) {
+            val b = request(path)
+            headers.forEach { (k, v) -> b.header(k, v) }
+            when (method) {
+                "GET" -> b.get()
+                "POST" -> b.post(body(payload))
+                "DELETE" -> b.delete()
+                else -> error("unsupported method $method")
+            }
+            client.newCall(b.build()).execute().use { resp ->
+                val text = resp.body.string()
+                if (!resp.isSuccessful) {
+                    val msg = runCatching {
+                        json.parseToJsonElement(text).let { el ->
+                            (el as? kotlinx.serialization.json.JsonObject)
+                                ?.get("error")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content
+                        }
+                    }.getOrNull()
+                    throw ApiException(msg ?: "HTTP ${resp.code}", resp.code)
+                }
+                text
+            }
+        }
+
+    suspend fun me(): Me = json.decodeFromString(call("GET", "/api/v1/auth/me"))
+
+    suspend fun logout() {
+        call("POST", "/api/v1/auth/logout", "{}")
+    }
+
+    suspend fun loginOptions(): CeremonyOptions =
+        json.decodeFromString(call("POST", "/api/v1/auth/login/options", "{}"))
+
+    suspend fun loginVerify(ceremonyId: String, responseJson: String): Registered {
+        val payload = json.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            kotlinx.serialization.json.buildJsonObject {
+                put("ceremonyId", kotlinx.serialization.json.JsonPrimitive(ceremonyId))
+                put("response", json.parseToJsonElement(responseJson))
+            },
+        )
+        return json.decodeFromString(call("POST", "/api/v1/auth/login/verify", payload))
+    }
+
+    suspend fun registerOptions(bootstrap: String?): CeremonyOptions =
+        json.decodeFromString(
+            call(
+                "POST",
+                "/api/v1/auth/register/options",
+                "{}",
+                if (bootstrap.isNullOrEmpty()) emptyMap() else mapOf("x-rga-bootstrap" to bootstrap),
+            ),
+        )
+
+    suspend fun registerVerify(ceremonyId: String, responseJson: String, label: String, bootstrap: String?): Registered {
+        val payload = json.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            kotlinx.serialization.json.buildJsonObject {
+                put("ceremonyId", kotlinx.serialization.json.JsonPrimitive(ceremonyId))
+                put("response", json.parseToJsonElement(responseJson))
+                put("label", kotlinx.serialization.json.JsonPrimitive(label))
+                put("envelopes", kotlinx.serialization.json.JsonArray(emptyList()))
+            },
+        )
+        return json.decodeFromString(
+            call(
+                "POST",
+                "/api/v1/auth/register/verify",
+                payload,
+                if (bootstrap.isNullOrEmpty()) emptyMap() else mapOf("x-rga-bootstrap" to bootstrap),
+            ),
+        )
+    }
+
+    suspend fun state(): VaultState = json.decodeFromString(call("GET", "/api/v1/state"))
+
+    suspend fun pending(): PendingResponse = json.decodeFromString(call("GET", "/api/v1/requests?status=pending"))
+
+    suspend fun sign(id: String, signatureB64: String): SignedResult {
+        val payload = json.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            kotlinx.serialization.json.buildJsonObject {
+                put("signatureB64", kotlinx.serialization.json.JsonPrimitive(signatureB64))
+            },
+        )
+        return json.decodeFromString(call("POST", "/api/v1/requests/$id/sign", payload))
+    }
+
+    suspend fun deny(id: String, reason: String) {
+        val payload = json.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            kotlinx.serialization.json.buildJsonObject {
+                put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
+            },
+        )
+        call("POST", "/api/v1/requests/$id/deny", payload)
+    }
+
+    /** 通知に使う FCM トークンを登録する（サーバ側は /api/v1/push/fcm）。 */
+    suspend fun registerFcm(token: String, label: String) {
+        val payload = json.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            kotlinx.serialization.json.buildJsonObject {
+                put("token", kotlinx.serialization.json.JsonPrimitive(token))
+                put("label", kotlinx.serialization.json.JsonPrimitive(label))
+            },
+        )
+        call("POST", "/api/v1/push/fcm", payload)
+    }
+}
+
+class ApiException(message: String, val code: Int) : Exception(message)

@@ -109,6 +109,7 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	go s.notifyPush(row)
 	go s.notifyDiscord(row)
+	go s.notifyFCM(row)
 	writeJSON(w, http.StatusCreated, protocol.CreateSignRequestResponse{
 		ID: row.ID, ExpiresAt: row.ExpiresAt, Mode: row.Mode,
 	})

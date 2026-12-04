@@ -8,6 +8,7 @@
 /certs/
 /deploy/data/
 /deploy/certs/
+/deploy/secrets/
 /deploy/.env
 /deploy/rga.env
 
@@ -25,3 +26,9 @@
 /.hermes/
 # 監査・調査の一時ファイル（.tmp/audit など。ホスト側へ自動回収される）
 /.tmp/
+
+# android
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties

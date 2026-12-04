@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "780563518572",
+    "project_id": "nekono-work",
+    "storage_bucket": "nekono-work.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:780563518572:android:e448f55205c0a3ec79f449",
+        "android_client_info": {
+          "package_name": "work.chromoly.rga"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDG6LKpQJSbn59n1eTQzRqXmuRHKUdIY14"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

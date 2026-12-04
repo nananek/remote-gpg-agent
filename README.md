@@ -82,6 +82,7 @@ internal/server/   2 listener、WebAuthn、vault、承認 API
 internal/client/   gpg 引数パース、mTLS transport、digest と signature packet の組み立て
 internal/pgpverify/ 返却署名のローカル検証
 web/               PWA（Vite + TypeScript + OpenPGP.js v6）。ビルド成果物 dist/ は commit 済み
+android/           承認用の Android アプリ（work.chromoly.rga）。[docs/android.md](docs/android.md)
 deploy/            Dockerfile / docker-compose.yml / tailscale serve 設定
 .github/           CI（テスト + ghcr への distroless nonroot イメージ publish）
 ```
@@ -194,6 +195,22 @@ git cat-file commit HEAD | sed -n '/^gpgsig/,/^[^ ]/p' | head -2
 `bad/incompatible signature` になる場合は、シムかラッパーが署名を加工している。
 加工をやめて `exec rga gpg-compat "$@"`（SSH 越しなら host 側で同じものを実行）に戻し、
 壊れたコミットは `git commit --amend -S` で署名し直す。
+
+## Android アプリ（F-Droid）
+
+PWA の代わりに、署名済みの APK を F-Droid から入れる。PWA は毎回サーバからコードを
+取り直すので、サーバ（または経路）が差し替わると承認 UI ごと偽装されうる。APK は
+インストール時に OS が署名を確かめ、以後コードは変わらない。鍵を扱うのはその APK の中だけ。
+
+<img src="docs/fdroid-qr.png" alt="F-Droid リポジトリ追加用の QR" width="260">
+
+- リポジトリ: `https://nananek.github.io/remote-gpg-agent/fdroid/repo`
+- applicationId: `work.chromoly.rga`（表示名は `Remote GPG Agent`）
+- 指紋 (SHA-256): `A7:B1:DB:4B:AD:42:F9:BF:E9:CE:32:A0:6D:CA:D2:41:CA:4E:25:49:E8:B7:10:EB:11:AE:0E:24:3B:79:13:41`
+- 追加: F-Droid → 設定 → リポジトリ → ＋ → QR をスキャン（URL と指紋の手入力でもよい）
+
+配信物の作り方は `fdroid-repo-on-pages` スキルの手順。アプリ本体はまだ配信していない
+（リポジトリだけ先に用意してある）。
 
 ## PWA の使い方
 
