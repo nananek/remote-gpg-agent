@@ -76,6 +76,20 @@ export function hexPreview(dataB64: string, maxBytes = 32): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(' ');
 }
 
+/**
+ * 文字として見せると化ける中身か。NUL があれば即バイナリ、制御文字が 5% を
+ * 超えたらバイナリ扱い（UTF-8 の継続バイトは 0x80 以上なので誤爆しない）。
+ */
+export function looksBinary(bytes: Uint8Array): boolean {
+  if (bytes.length === 0) return false;
+  let control = 0;
+  for (const b of bytes) {
+    if (b === 0) return true;
+    if (b < 0x09 || (b > 0x0d && b < 0x20) || b === 0x7f) control++;
+  }
+  return control / bytes.length > 0.05;
+}
+
 const HASH_RE = /^[0-9a-f]{40,64}$/i;
 
 function formatTimestamp(unix: number, tz: string): string {

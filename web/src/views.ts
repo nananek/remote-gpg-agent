@@ -4,6 +4,7 @@ import {
   decodePrefix,
   hexPreview,
   isPackagePurpose,
+  looksBinary,
   parseCommitObject,
   purposeTitle,
   sanitizeText,
@@ -190,8 +191,22 @@ function renderBody(r: PendingRequest): string {
   }
   if (isPackagePurpose(r.purpose)) return renderPackage(r);
 
-  const { text, truncated } = decodePrefix(r.dataPreviewB64 ?? '', 4096);
-  return `<pre class="preview">${escapeHtml(sanitizeText(text))}${truncated ? '\n…（以下省略）' : ''}</pre>`;
+  const { text, bytes, truncated } = decodePrefix(r.dataPreviewB64 ?? '', 4096);
+  if (looksBinary(bytes)) {
+    const hex = hexPreview(r.dataPreviewB64 ?? '', 32);
+    return `
+      <div class="archive">
+        <p class="meta">${formatBytes(r.dataSize)} のバイナリです。中身は表示しません。</p>
+        ${hex ? `<pre class="preview hex">${escapeHtml(hex)} …</pre>` : ''}
+      </div>`;
+  }
+  const body = escapeHtml(sanitizeText(text)) + (truncated ? '\n…（以下省略）' : '');
+  // 長いものは Misskey のように畳んでおく（承認ボタンが遠くならないように）。
+  const long = body.split('\n').length > 8;
+  const id = `pv-${escapeHtml(r.id)}`;
+  return `
+    <pre class="preview${long ? ' collapsed' : ''}" id="${id}">${body}</pre>
+    ${long ? `<button class="quiet more" data-more="${escapeHtml(r.id)}">もっと見る</button>` : ''}`;
 }
 
 let clockOffsetMs = 0;
@@ -293,6 +308,12 @@ export function renderApprove(params: {
     b.addEventListener('click', () => {
       const r = params.requests.find((x) => x.id === b.dataset.deny);
       if (r) params.onDeny(r);
+    }));
+  root().querySelectorAll<HTMLButtonElement>('[data-more]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const pre = document.querySelector(`#pv-${b.dataset.more}`);
+      const collapsed = pre?.classList.toggle('collapsed');
+      b.textContent = collapsed ? 'もっと見る' : '閉じる';
     }));
   root().querySelector<HTMLButtonElement>('#settings')!.addEventListener('click', params.onSettings);
   updateCountdowns();

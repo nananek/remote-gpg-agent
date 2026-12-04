@@ -480,12 +480,17 @@ private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: I
  */
 @Composable
 private fun PreviewBlock(req: PendingRequest) {
-    val body = remember(req.id, req.dataPreviewB64) {
-        if (req.dataPreviewB64.isEmpty()) "" else runCatching {
-            val raw = android.util.Base64.decode(req.dataPreviewB64, android.util.Base64.DEFAULT)
-            sanitizePreview(String(raw, 0, minOf(raw.size, 4096), Charsets.UTF_8))
-        }.getOrDefault("")
+    val bytes = remember(req.id, req.dataPreviewB64) {
+        if (req.dataPreviewB64.isEmpty()) null else runCatching {
+            android.util.Base64.decode(req.dataPreviewB64, android.util.Base64.DEFAULT)
+        }.getOrNull()
     }
+    val binary = bytes != null && looksBinary(bytes)
+    val body = if (bytes == null || binary) "" else sanitizePreview(
+        String(bytes, 0, minOf(bytes.size, 4096), Charsets.UTF_8),
+    )
+    val lineCount = if (body.isEmpty()) 0 else body.count { it == '\n' } + 1
+    var expanded by remember(req.id) { mutableStateOf(false) }
     val hex = remember(req.id, req.digestB64) {
         if (req.digestB64.isEmpty()) "" else runCatching {
             android.util.Base64.decode(req.digestB64, android.util.Base64.DEFAULT)
@@ -496,32 +501,55 @@ private fun PreviewBlock(req: PendingRequest) {
         Spacer(Modifier.height(8.dp))
         Muted(sanitizePreview(req.preview))
     }
-    if (req.textMode && body.isNotEmpty()) {
-        Spacer(Modifier.height(12.dp))
-        Surface(
-            color = Pwa.Bg,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, Pwa.Line),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                body,
-                color = Pwa.Text,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 20,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.padding(12.dp),
-            )
+    when {
+        binary -> {
+            Spacer(Modifier.height(8.dp))
+            Muted("${sizeLabel(req.dataSize)} のバイナリです。中身は表示しません。")
+            if (hex.isNotEmpty()) Muted("先頭: $hex …", mono = true)
         }
-        if (req.dataSize > 4096) {
-            Muted("… 先頭 4KB のみ（全文は PWA で確認できます / ${sizeLabel(req.dataSize)}）")
+        body.isNotEmpty() -> {
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                color = Pwa.Bg,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, Pwa.Line),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    body,
+                    color = Pwa.Text,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = if (expanded) 60 else 8,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+            if (lineCount > 8 || req.dataSize > 4096) {
+                QuietButton(if (expanded) "閉じる" else "もっと見る") { expanded = !expanded }
+            }
+            if (req.dataSize > 4096) {
+                Muted("… 先頭 4KB のみ（全文は PWA で確認できます / ${sizeLabel(req.dataSize)}）")
+            }
         }
-    } else if (hex.isNotEmpty()) {
-        Spacer(Modifier.height(8.dp))
-        Muted("SHA-256 先頭: $hex …", mono = true)
+        hex.isNotEmpty() -> {
+            Spacer(Modifier.height(8.dp))
+            Muted("SHA-256 先頭: $hex …", mono = true)
+        }
     }
+}
+
+/** 文字として見せると化ける中身か（PWA の looksBinary と同じ規則）。 */
+private fun looksBinary(b: ByteArray): Boolean {
+    if (b.isEmpty()) return false
+    var control = 0
+    for (x in b) {
+        val v = x.toInt() and 0xff
+        if (v == 0) return true
+        if (v < 0x09 || (v > 0x0d && v < 0x20) || v == 0x7f) control++
+    }
+    return control.toDouble() / b.size > 0.05
 }
 
 private val controlChars = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]")
