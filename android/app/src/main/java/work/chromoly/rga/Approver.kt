@@ -44,6 +44,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
         val phase: Phase = Phase.NeedsServer,
         val serverUrl: String = "",
         val requests: List<PendingRequest> = emptyList(),
+        val loading: Boolean = false,
         val keyCount: Int = 0,
         val busy: Boolean = false,
         val error: String? = null,
@@ -57,6 +58,8 @@ class Approver(app: Application) : AndroidViewModel(app) {
         val sealPending: StoredDevice? = null,
         /** 生体認証が通ったらこの要求に署名する。 */
         val signPending: PendingRequest? = null,
+        /** 署名 API を呼んでいる要求。このカードだけを止める。 */
+        val signingId: String? = null,
     )
 
     private val prefs = app.getSharedPreferences("rga", Application.MODE_PRIVATE)
@@ -79,6 +82,8 @@ class Approver(app: Application) : AndroidViewModel(app) {
     private var api: Api? = null
     private var poller: Job? = null
     private var enrollPair: KeyPair? = null
+    /** この画面で署名・拒否済みの要求。遅れて返ったポーリング結果で戻さない。 */
+    private val resolved = mutableSetOf<String>()
 
     init {
         if (savedUrl.isNotEmpty()) {
@@ -241,6 +246,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
             phase = if (store.hasEnrollment()) Phase.Locked else Phase.NeedsEnrollment,
             keyCount = 0,
             requests = emptyList(),
+            loading = false,
             notice = null,
             unlockRequested = false,
             signPending = null,
@@ -258,8 +264,10 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 phase = Phase.NeedsEnrollment,
                 keyCount = 0,
                 requests = emptyList(),
+                loading = false,
                 unlockRequested = false,
                 signPending = null,
+                signingId = null,
                 error = message,
             )
             return
@@ -267,16 +275,25 @@ class Approver(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(
             unlockRequested = false,
             signPending = null,
+            signingId = null,
             error = message,
         )
     }
 
     fun refresh() {
         val api = api ?: return
+        _state.value = _state.value.copy(loading = true)
         viewModelScope.launch {
             runCatching { api.pending() }
-                .onSuccess { res -> _state.value = _state.value.copy(requests = res.requests, error = null) }
+                .onSuccess { res ->
+                    _state.value = _state.value.copy(
+                        requests = res.requests.filter { it.id !in resolved },
+                        loading = false,
+                        error = null,
+                    )
+                }
                 .onFailure { e ->
+                    _state.value = _state.value.copy(loading = false)
                     if (e is work.chromoly.rga.data.ApiException && e.code == 401) tokenRejected()
                 }
         }
@@ -287,17 +304,20 @@ class Approver(app: Application) : AndroidViewModel(app) {
         poller?.cancel()
         poller = null
         store.clear()
+        resolved.clear()
         _state.value = _state.value.copy(
             phase = Phase.NeedsEnrollment,
             keyCount = 0,
             requests = emptyList(),
+            loading = false,
+            signingId = null,
             error = "登録が取り消されました。端末を登録し直してください",
         )
     }
 
     /** 承認ボタン。署名は生体認証の後で行う（前面に置かれただけでは署名できない）。 */
     fun requestSign(request: PendingRequest) {
-        if (_state.value.busy || _state.value.signPending != null) return
+        if (_state.value.busy || _state.value.signPending != null || _state.value.signingId != null) return
         if (request.mode != "digest") {
             _state.value = _state.value.copy(error = "この要求は data モードです（このアプリは未対応）")
             return
@@ -317,7 +337,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
     fun signWith(cipher: Cipher, request: PendingRequest) {
         val api = api ?: return
         viewModelScope.launch {
-            _state.value = _state.value.copy(busy = true, signPending = null, error = null)
+            _state.value = _state.value.copy(signingId = request.id, signPending = null, error = null)
             try {
                 val device = store.open(cipher)
                 val digest = B64.decode(request.digestB64)
@@ -347,10 +367,14 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 } ?: throw IllegalStateException("この鍵は端末にありません")
                 val signature = Pgp.signDigest(Pgp.readSecret(key.secret), digest)
                 api.sign(request.id, B64.encode(signature))
-                _state.value = _state.value.copy(busy = false, notice = "署名しました")
-                refresh()
+                resolved += request.id
+                _state.value = _state.value.copy(
+                    signingId = null,
+                    requests = _state.value.requests.filter { it.id != request.id },
+                    notice = "署名しました",
+                )
             } catch (e: Exception) {
-                _state.value = _state.value.copy(busy = false)
+                _state.value = _state.value.copy(signingId = null)
                 handleOpenFailure(e)
             }
         }
@@ -361,8 +385,11 @@ class Approver(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching { api.deny(request.id, "アプリで拒否") }
                 .onSuccess {
-                    _state.value = _state.value.copy(notice = "拒否しました")
-                    refresh()
+                    resolved += request.id
+                    _state.value = _state.value.copy(
+                        requests = _state.value.requests.filter { it.id != request.id },
+                        notice = "拒否しました",
+                    )
                 }
                 .onFailure { e -> _state.value = _state.value.copy(error = e.message) }
         }
@@ -372,10 +399,17 @@ class Approver(app: Application) : AndroidViewModel(app) {
         poller?.cancel()
         val api = api ?: return
         poller = viewModelScope.launch {
+            _state.value = _state.value.copy(loading = true)
             while (isActive) {
                 runCatching { api.pending() }
-                    .onSuccess { res -> _state.value = _state.value.copy(requests = res.requests) }
+                    .onSuccess { res ->
+                        _state.value = _state.value.copy(
+                            requests = res.requests.filter { it.id !in resolved },
+                            loading = false,
+                        )
+                    }
                     .onFailure { e ->
+                        _state.value = _state.value.copy(loading = false)
                         if (e is work.chromoly.rga.data.ApiException && e.code == 401) {
                             tokenRejected()
                             return@launch

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -378,7 +379,12 @@ private fun RequestScreen(vm: Approver) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("承認待ち", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Pwa.Text)
+                Text(
+                    if (state.requests.isEmpty()) "承認待ち" else "承認待ち ${state.requests.size} 件",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Pwa.Text,
+                )
                 Muted("登録済み: ${state.keyCount} 鍵")
             }
             QuietButton("通知") { vm.openSettings() }
@@ -390,24 +396,41 @@ private fun RequestScreen(vm: Approver) {
                 Spacer(Modifier.height(12.dp))
             }
         }
-        if (state.requests.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            ) {
-                Card {
-                    Text("承認待ちはありません", fontSize = 17.sp, color = Pwa.Text)
-                    Spacer(Modifier.height(4.dp))
-                    Muted("端末で git commit -S すると、ここに要求が出ます。")
+        when {
+            state.loading && state.requests.isEmpty() -> {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                    LoadingRequests(0)
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 72.dp),
-            ) {
-                items(state.requests, key = { it.id }) { req ->
-                    RequestCard(vm, req, state.busy || state.signPending != null, now)
+            state.requests.isEmpty() -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                ) {
+                    Card {
+                        Text("承認待ちはありません", fontSize = 17.sp, color = Pwa.Text)
+                        Spacer(Modifier.height(4.dp))
+                        Muted("端末で git commit -S すると、ここに要求が出ます。")
+                    }
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 72.dp),
+                ) {
+                    if (state.loading) {
+                        item(key = "loading") { LoadingRequests(state.requests.size) }
+                    }
+                    items(state.requests, key = { it.id }) { req ->
+                        RequestCard(
+                            vm,
+                            req,
+                            signing = state.signingId == req.id,
+                            busy = state.busy || state.signPending != null || state.signingId != null,
+                            now = now,
+                        )
+                    }
                 }
             }
         }
@@ -415,7 +438,30 @@ private fun RequestScreen(vm: Approver) {
 }
 
 @Composable
-private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: Instant) {
+private fun LoadingRequests(count: Int) {
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                strokeWidth = 2.dp,
+                color = Pwa.Accent,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                when (count) {
+                    0 -> "署名待ちを読み込み中..."
+                    1 -> "1件の署名待ちを読み込み中..."
+                    else -> "${count}件の署名待ちを読み込み中..."
+                },
+                fontSize = 16.sp,
+                color = Pwa.Text,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RequestCard(vm: Approver, req: PendingRequest, signing: Boolean, busy: Boolean, now: Instant) {
     Card {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
@@ -477,7 +523,7 @@ private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: I
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PrimaryButton(
-                "承認",
+                if (signing) "署名しています..." else "承認",
                 { vm.requestSign(req) },
                 enabled = !busy && req.mode == "digest",
                 modifier = Modifier.weight(1f),
