@@ -8,6 +8,7 @@ import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import work.chromoly.rga.R
+import work.chromoly.rga.data.Api
 import work.chromoly.rga.sanitizePreview
 
 /**
@@ -58,6 +59,11 @@ class RgaMessagingService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .build()
         runCatching { manager.notify(notifId, notification) }
+
+        // 解錠後に走る最初の一覧取得が待たないよう、通知の時点で接続を温める。
+        val base = getSharedPreferences("rga", Context.MODE_PRIVATE)
+            .getString("server_url", "").orEmpty()
+        Api.warmup(base)
     }
 
     companion object {
