@@ -81,7 +81,15 @@ class Approver(app: Application) : AndroidViewModel(app) {
     private var enrollPair: KeyPair? = null
 
     init {
-        if (savedUrl.isNotEmpty()) api = Api(savedUrl)
+        if (savedUrl.isNotEmpty()) {
+            Api.warmup(savedUrl)
+            api = Api(savedUrl)
+        }
+    }
+
+    /** 解錠後に走る最初の一覧取得が待たないよう、接続だけ先に温める。 */
+    fun warmup() {
+        if (_state.value.serverUrl.isNotEmpty()) Api.warmup(_state.value.serverUrl)
     }
 
     fun setServerUrl(url: String) {
@@ -91,6 +99,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
             return
         }
         prefs.edit().putString(KEY_URL, clean).apply()
+        Api.warmup(clean)
         api = Api(clean)
         _state.value = _state.value.copy(
             serverUrl = clean,
@@ -192,6 +201,8 @@ class Approver(app: Application) : AndroidViewModel(app) {
 
     fun requestUnlock() {
         if (_state.value.busy) return
+        // 生体認証のダイアログが出ている間に接続を温める。
+        warmup()
         _state.value = _state.value.copy(unlockRequested = true, error = null)
     }
 

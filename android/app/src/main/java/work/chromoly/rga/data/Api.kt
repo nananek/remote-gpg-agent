@@ -3,6 +3,9 @@ package work.chromoly.rga.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -10,6 +13,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -38,6 +43,7 @@ class Api(baseUrl: String) {
     }
 
     private val client = OkHttpClient.Builder()
+        .connectionPool(sharedPool)
         .cookieJar(cookieJar)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
@@ -179,6 +185,37 @@ class Api(baseUrl: String) {
 
     /** 自分宛てのテスト通知。FCM の登録と配信が生きているかを確かめる。 */
     suspend fun selfTestPush(): PushTestResult = json.decodeFromString(call("POST", "/api/v1/push/self", "{}"))
+
+    companion object {
+        // Api インスタンスを作り直しても接続を使い回す。解錠後に走る最初の
+        // pending() が DNS / TCP / TLS をやり直さないようにするため。
+        private val sharedPool = ConnectionPool()
+
+        private val warmupClient = OkHttpClient.Builder()
+            .connectionPool(sharedPool)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .build()
+
+        /**
+         * 認証なしで /healthz を叩き、DNS / TCP / TLS と Tailscale の起床を
+         * 先に済ませる。ロック中や FCM サービスからも呼べる。
+         */
+        fun warmup(baseUrl: String) {
+            val base = baseUrl.trim().trimEnd('/')
+            if (!base.startsWith("https://")) return
+            val req = Request.Builder().url("$base/healthz").get().build()
+            warmupClient.newCall(req).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    // 温められなくても本処理には影響させない。
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.close()
+                }
+            })
+        }
+    }
 }
 
 @kotlinx.serialization.Serializable

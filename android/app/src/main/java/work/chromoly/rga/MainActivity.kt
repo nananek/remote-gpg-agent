@@ -62,6 +62,12 @@ class MainActivity : FragmentActivity() {
         handleIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 通知から戻ってきたときも、解錠後の最初の取得が待たないよう温める。
+        vm.warmup()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
