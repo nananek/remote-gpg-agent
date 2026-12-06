@@ -16,9 +16,11 @@ import {
   renderSettings,
   renderSetup,
   renderUnlock,
+  removeRequestCard,
   root,
   setError,
   setPushMessage,
+  setRequestBusy,
 } from './views';
 import { parsePairHash, receiveFromNewDevice, sendToNewDevice } from './pairing/flow';
 import { enrollDevice, parseDeviceHash, type DeviceRequest } from './device';
@@ -28,6 +30,12 @@ import { playRequestChime, primeSound, setSoundEnabled, soundEnabled } from './s
 
 let polling = 0;
 let renderedKey = '';
+/** いま画面に出ている要求。署名後にその 1 件だけを取り除くために持つ。 */
+let currentRequests: PendingRequest[] = [];
+/** Face ID 中に別のカードを押しても、二重に署名しない。 */
+let actionInFlight = false;
+/** この画面で署名・拒否済みの要求。遅れて返ったポーリング結果で戻さない。 */
+const resolvedIds = new Set<string>();
 /** アプリから渡されたデバイス公開鍵（解錠後に確認画面を出す）。 */
 let pendingDevice: DeviceRequest | null = null;
 
@@ -66,12 +74,14 @@ async function refresh(force = true): Promise<void> {
   if (!state.unlocked) return;
   try {
     const { requests, serverNow } = await api.pending();
-    announceArrivals(requests);
-    const key = requestsKey(requests);
+    const active = requests.filter((r) => !resolvedIds.has(r.id));
+    currentRequests = active;
+    announceArrivals(active);
+    const key = requestsKey(active);
     if (!force && key === renderedKey) return;
     renderedKey = key;
     renderApprove({
-      requests,
+      requests: active,
       serverNow,
       keys: state.keys,
       onSign: (r) => void sign(r),
@@ -84,23 +94,42 @@ async function refresh(force = true): Promise<void> {
 }
 
 async function sign(request: PendingRequest): Promise<void> {
-  busy('署名しています（Face ID）');
+  if (actionInFlight) return;
+  actionInFlight = true;
+  setRequestBusy(request.id, '署名しています...');
   try {
     await flows.approve(request, request.keyFingerprint);
-    await refresh();
+    dropRequest(request.id);
   } catch (err) {
     await refresh();
     setError((err as Error).message);
+  } finally {
+    actionInFlight = false;
   }
 }
 
 async function deny(request: PendingRequest): Promise<void> {
+  if (actionInFlight) return;
+  actionInFlight = true;
+  setRequestBusy(request.id, '拒否しています...');
   try {
     await flows.deny(request.id);
-    await refresh();
+    dropRequest(request.id);
   } catch (err) {
+    await refresh();
     setError((err as Error).message);
+  } finally {
+    actionInFlight = false;
   }
+}
+
+/** 解決した 1 件だけを一覧から外す。次のポーリングで差分があれば全体を描き直す。 */
+function dropRequest(id: string): void {
+  resolvedIds.add(id);
+  currentRequests = currentRequests.filter((r) => r.id !== id);
+  knownRequestIds?.delete(id);
+  removeRequestCard(id);
+  renderedKey = requestsKey(currentRequests);
 }
 
 async function showSettings(notice = ''): Promise<void> {

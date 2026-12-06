@@ -27,6 +27,8 @@ function header(title: string, lead?: string): string {
   return `<header><h1>${escapeHtml(title)}</h1>${lead ? `<p class="lead">${escapeHtml(lead)}</p>` : ''}</header>`;
 }
 
+const EMPTY_LEAD = '端末で git commit -S や makepkg --sign を実行すると、ここに署名要求が出ます。';
+
 export function setError(msg: string): void {
   const el = document.querySelector('#err');
   if (el) el.textContent = msg;
@@ -281,7 +283,7 @@ export function renderApprove(params: {
       const remaining = countdownState(r.createdAt, r.expiresAt, now);
       const disabled = !key || remaining.expired;
       return `
-      <article class="card request">
+      <article class="card request" data-request="${r.id}">
         <div class="request-head">
           <div class="request-title">
             <h2>${escapeHtml(purposeTitle(r.purpose))}</h2>
@@ -306,7 +308,7 @@ export function renderApprove(params: {
 
   root().innerHTML = `
     ${header(params.requests.length ? `承認待ち ${params.requests.length} 件` : '承認待ちはありません')}
-    ${cards || '<p class="lead">端末で git commit -S や makepkg --sign を実行すると、ここに署名要求が出ます。</p>'}
+    ${cards || `<p class="lead">${EMPTY_LEAD}</p>`}
     <p class="error" id="err"></p>
     <div class="card">
       <button id="settings">設定</button>
@@ -331,6 +333,31 @@ export function renderApprove(params: {
   root().querySelector<HTMLButtonElement>('#settings')!.addEventListener('click', params.onSettings);
   updateCountdowns();
   startCountdowns();
+}
+
+/** 署名・拒否中のカードだけを止める。一覧全体は描き直さない。 */
+export function setRequestBusy(id: string, label: string): void {
+  const card = document.querySelector<HTMLElement>(`article.card.request[data-request="${id}"]`);
+  if (!card) return;
+  card.querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.disabled = true));
+  const sign = card.querySelector<HTMLButtonElement>('[data-sign]');
+  if (sign) sign.textContent = label;
+}
+
+/** 解決した要求のカードだけを取り除く。スクロールや他のカードはそのまま。 */
+export function removeRequestCard(id: string): void {
+  const card = document.querySelector<HTMLElement>(`article.card.request[data-request="${id}"]`);
+  if (!card) return;
+  card.remove();
+  const left = document.querySelectorAll('article.card.request').length;
+  const h1 = document.querySelector('header h1');
+  if (h1) h1.textContent = left ? `承認待ち ${left} 件` : '承認待ちはありません';
+  if (left === 0) {
+    const lead = document.createElement('p');
+    lead.className = 'lead';
+    lead.textContent = EMPTY_LEAD;
+    document.querySelector('header')?.after(lead);
+  }
 }
 
 function permissionLabel(p: NotificationPermission | 'unsupported'): string {
