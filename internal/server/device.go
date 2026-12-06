@@ -93,6 +93,19 @@ func randomB64(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+func validDeviceToken(s string) bool {
+	if len(s) < 32 || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // handleDeviceEnroll は PWA（解錠済み）が、デバイス鍵で包んだ鍵とトークンを預ける。
 func (s *Server) handleDeviceEnroll(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.sessionCredential(r); err != nil {
@@ -114,6 +127,10 @@ func (s *Server) handleDeviceEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "keyIds is required")
 		return
 	}
+	if !validDeviceToken(in.Token) {
+		writeError(w, http.StatusBadRequest, "token is required and must be a 32-64 char url-safe secret")
+		return
+	}
 	seen := map[string]bool{}
 	for _, id := range in.KeyIDs {
 		if id == "" || seen[id] {
@@ -131,7 +148,7 @@ func (s *Server) handleDeviceEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	token, err := randomB64(protocol.DeviceTokenBytes)
+	fetchToken, err := randomB64(protocol.DeviceTokenBytes)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -142,25 +159,28 @@ func (s *Server) handleDeviceEnroll(w http.ResponseWriter, r *http.Request) {
 		label = "android"
 	}
 	if err := store.PutDevice(r.Context(), s.db, store.Device{
-		DeviceID:      deviceID,
-		TokenHash:     tokenHash(token),
-		Label:         label,
-		KeyIDs:        in.KeyIDs,
-		BlobB64:       in.BlobB64,
-		BlobExpiresAt: now.Add(protocol.DeviceBlobTTL),
-		CreatedAt:     now,
+		DeviceID:       deviceID,
+		TokenHash:      tokenHash(in.Token),
+		FetchTokenHash: tokenHash(fetchToken),
+		Label:          label,
+		KeyIDs:         in.KeyIDs,
+		BlobB64:        in.BlobB64,
+		BlobExpiresAt:  now.Add(protocol.DeviceBlobTTL),
+		CreatedAt:      now,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, protocol.DeviceEnrollResponse{
-		DeviceID:  deviceID,
-		Token:     token,
-		ExpiresAt: now.Add(protocol.DeviceBlobTTL).Format(time.RFC3339),
+		DeviceID:   deviceID,
+		FetchToken: fetchToken,
+		ExpiresAt:  now.Add(protocol.DeviceBlobTTL).Format(time.RFC3339),
 	})
 }
 
 // handleDeviceBlob は登録した端末が、自分宛のブロブを 1 回だけ取りに来る。
+// Bearer は承認 API のデバイストークンではなく、登録時に発行した短命の
+// fetchToken だけを受け付ける。fetchToken は取得時に消える。
 func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	token := bearerToken(r)
@@ -168,7 +188,7 @@ func (s *Server) handleDeviceBlob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return
 	}
-	d, err := store.FindDeviceByTokenHash(r.Context(), s.db, tokenHash(token))
+	d, err := store.FindDeviceByFetchTokenHash(r.Context(), s.db, tokenHash(token))
 	if err != nil || d.DeviceID != id {
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return

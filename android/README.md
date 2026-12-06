@@ -30,12 +30,17 @@ OpenPGP.js 製の鍵を使う。
 - 秘密鍵を読んで fingerprint が一致する
 - 秘密鍵 packet の seed から導いた公開鍵が、鍵 packet の Q と一致する
 - 32 byte digest への署名が、その公開鍵で検証できる
+- `SHA-256(data || sigMeta || trailer)` が client / PWA と同じ値になる
 
 ## サーバ側
 
-- 登録は `POST /api/v1/device/enroll`（PWA のセッションで認可）。包んだ鍵とデバイストークンを預かる。
+- 登録は `POST /api/v1/device/enroll`（PWA のセッションで認可）。PWA が生成した
+  デバイストークンと包んだ鍵を預かり、サーバはトークンのハッシュだけを持つ。
 - `GET /api/v1/devices` で登録済みの端末、`DELETE /api/v1/device/{id}` で取り消し。
   取りに来られなかった登録は期限切れで自動的に掃除される。
-- アプリは `GET /api/v1/device/{id}/blob` を Bearer で 1 回だけ取りに来る（2 分で失効）。
+- アプリは `GET /api/v1/device/{id}/blob` を、登録時に発行された短命の fetchToken で
+  1 回だけ取りに来る（2 分で失効）。fetchToken は承認 API には使えない。
+- 長期のデバイストークンは封印済みブロブの中だけに入っており、取り出した後は
+  承認 API の Bearer として使う。
 - 承認 API はセッション Cookie かデバイストークンのどちらでも通る。
 - 通知は FCM（`RGA_FCM_CREDENTIALS`）。未設定でも承認・一覧は動く。

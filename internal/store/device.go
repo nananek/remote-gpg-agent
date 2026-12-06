@@ -9,13 +9,14 @@ import (
 
 // Device は承認クライアント（Android アプリ）1 台。トークンはハッシュだけを持つ。
 type Device struct {
-	DeviceID      string    `json:"deviceId"`
-	TokenHash     string    `json:"tokenHash"`
-	Label         string    `json:"label"`
-	KeyIDs        []string  `json:"keyIds"`
-	BlobB64       string    `json:"blobB64,omitempty"`
-	BlobExpiresAt time.Time `json:"blobExpiresAt,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
+	DeviceID       string    `json:"deviceId"`
+	TokenHash      string    `json:"tokenHash"`
+	FetchTokenHash string    `json:"fetchTokenHash,omitempty"`
+	Label          string    `json:"label"`
+	KeyIDs         []string  `json:"keyIds"`
+	BlobB64        string    `json:"blobB64,omitempty"`
+	BlobExpiresAt  time.Time `json:"blobExpiresAt,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 func PutDevice(_ context.Context, s *Store, d Device) error {
@@ -61,8 +62,34 @@ func FindDeviceByTokenHash(_ context.Context, s *Store, hash string) (Device, er
 	return found, nil
 }
 
+// FindDeviceByFetchTokenHash は短命のブロブ取得トークンからデバイスを引く。
+// 承認 API の Bearer には使わない（principalFor は TokenHash だけを見る）。
+func FindDeviceByFetchTokenHash(_ context.Context, s *Store, hash string) (Device, error) {
+	var found Device
+	err := s.View(func(tx *bolt.Tx) error {
+		return forEach(tx.Bucket(bDev), func(_, raw []byte) error {
+			var d Device
+			if err := jsonUnmarshal(raw, &d); err != nil {
+				return err
+			}
+			if d.FetchTokenHash != "" && d.FetchTokenHash == hash {
+				found = d
+				return nil
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return Device{}, err
+	}
+	if found.DeviceID == "" {
+		return Device{}, ErrNotFound
+	}
+	return found, nil
+}
+
 // PrunePendingDevices は、ブロブが期限切れのまま取りに来られなかった登録を消す。
-// トークンは PWA の画面にしか渡らず、アプリには届いていないので、その登録は
+// 長期トークンは封印済みブロブの中にしかなく、アプリに渡っていないので
 // 誰も使えない。放っておくと失敗した登録が溜まるだけなので掃除する。
 func PrunePendingDevices(_ context.Context, s *Store, now time.Time) (int, error) {
 	removed := 0
@@ -132,6 +159,7 @@ func TakeDeviceBlob(_ context.Context, s *Store, id string, now time.Time) (Devi
 		out = d
 		d.BlobB64 = ""
 		d.BlobExpiresAt = time.Time{}
+		d.FetchTokenHash = ""
 		return putJSON(b, []byte(d.DeviceID), d)
 	})
 	return out, err

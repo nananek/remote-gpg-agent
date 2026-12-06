@@ -132,6 +132,15 @@ class Api(baseUrl: String) {
 
     suspend fun pending(): PendingResponse = json.decodeFromString(call("GET", "/api/v1/requests?status=pending"))
 
+    /** 小さいデータの署名対象本体。承認直前に digest を検算するために取る。 */
+    suspend fun requestData(id: String): ByteArray = withContext(Dispatchers.IO) {
+        val b = request("/api/v1/requests/$id/data")
+        client.newCall(b.build()).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code}", resp.code)
+            resp.body.bytes()
+        }
+    }
+
     suspend fun sign(id: String, signatureB64: String): SignedResult {
         val payload = json.encodeToString(
             kotlinx.serialization.json.JsonObject.serializer(),

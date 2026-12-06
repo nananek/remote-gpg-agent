@@ -209,8 +209,8 @@ export const api = {
   testNotify: (channel: 'webpush' | 'discord') =>
     call<{ sent?: number; ok?: boolean }>('POST', '/api/v1/push/test', { channel }),
 
-  enrollDevice: (body: { label: string; blobB64: string; keyIds: string[] }) =>
-    call<{ deviceId: string; token: string; expiresAt: string }>('POST', '/api/v1/device/enroll', body),
+  enrollDevice: (body: { label: string; blobB64: string; keyIds: string[]; token: string }) =>
+    call<{ deviceId: string; fetchToken: string; expiresAt: string }>('POST', '/api/v1/device/enroll', body),
 
   devices: () =>
     call<{ devices: { deviceId: string; label: string; createdAt: string; pending: boolean }[] }>(

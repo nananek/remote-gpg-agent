@@ -33,23 +33,26 @@ assetlinks を置いても解けない。
 
 | 役目 | 鍵 | 置き場所 |
 | --- | --- | --- |
-| 鍵の引き渡し | EC P-256（公開鍵だけ PWA に渡す） | Android Keystore、非 exportable、生体認証で使用 |
+| 鍵の引き渡し | EC P-256（公開鍵だけ PWA に渡す） | アプリプロセス内の一時鍵（登録時のみ、保存しない） |
 | 解錠後の保管 | AES-256-GCM | Android Keystore、同上 |
 
 登録（初回だけ）。受け渡しは Custom Tab のコールバックで行う（貼り付けも QR も要らない）:
 
-1. アプリが Keystore に **EC P-256** の鍵を作り（公開鍵だけを外に出す）、
+1. アプリが一時的な **EC P-256** の鍵を作り（公開鍵だけを外に出す、秘密鍵は保存しない）、
    `https://<host>/#device=<base64url(SPKI)>` を Custom Tab で開く
 2. Chrome 上でパスキーを出して PWA を解錠（PRF はブラウザ内で完結）
-3. PWA がデバイス公開鍵へ ECDH(P-256) → HKDF-SHA256 → AES-256-GCM で「解錠中の鍵」を包み、
-   `POST /api/v1/device/enroll` に預けて**デバイストークン**を受け取る（サーバは中身を読めない）
-4. PWA が「アプリに戻る」ボタンを出し、押すと `work.chromoly.rga://paired#<deviceId>.<token>` を開く
+3. PWA がデバイストークンを生成し、デバイス公開鍵へ ECDH(P-256) → HKDF-SHA256 → AES-256-GCM で
+   「解錠中の鍵」とトークンを包み、`POST /api/v1/device/enroll` に預ける。サーバは中身を読めず、
+   トークンはハッシュだけを持つ。応答は短命の **fetchToken**（ブロブ取得専用、1 回だけ）
+4. PWA が「アプリに戻る」ボタンを出し、押すと `work.chromoly.rga://paired#<deviceId>.<fetchToken>` を開く
    （非同期の `location` 書き換えは Chrome が外部スキームとして黙って捨てるので、必ず操作から開く。
    またカスタムスキームは authority の形でないと `android:host` に一致しない）
-5. アプリがその intent を受け、トークンで自分のブロブを取得・復号し、Keystore の AES 鍵で包み直す
+5. アプリが fetchToken でブロブを取得・復号し、中に入っている長期デバイストークンと鍵を
+   Keystore の AES 鍵で包み直す
 
-取りに来られなかった登録（2 分で期限切れ）は、トークンがアプリに渡っていないので使えない。
-`device/enroll` と `GET /api/v1/devices` のたびに掃除し、PWA の設定から個別に取り消せる。
+取りに来られなかった登録（2 分で期限切れ）は、長期トークンが封印済みブロブの中にしかなく、
+アプリにも渡っていないので使えない。`device/enroll` と `GET /api/v1/devices` のたびに掃除し、
+PWA の設定から個別に取り消せる。
 
 ブロブを URL に載せずサーバに 2 分だけ置くのは、armored 鍵が複数あると URL が長くなりすぎるため。
 URL フラグメント（`#device=`）はサーバに送られない。
@@ -73,6 +76,9 @@ URL フラグメント（`#device=`）はサーバに送られない。
 **署名は digest モードだけ。** `rga client` は常に digest モードで要求し、署名パケットは
 クライアント側が組む（`internal/client/sign.go`）。アプリが返すのは raw 署名だけなので、
 OpenPGP のパケット組み立てを実装しなくてよい。`mode=data` の要求は「このアプリは非対応」として拒否する。
+`dataAvailable && dataSize <= 1 MiB` の要求では、承認直前に本文を取得して
+`SHA-256(data || sigMeta || trailer)` を計算し直し、要求の digest と一致しなければ署名しない。
+表示したプレビューが本文の先頭と一致することも確認する。
 
 ## 画面
 
@@ -103,8 +109,9 @@ OpenPGP のパケット組み立てを実装しなくてよい。`mode=data` の
 
 ## サーバ側に要る変更
 
-1. **デバイス登録**（PWA のセッションで認可）: デバイス公開鍵宛のブロブを 2 分だけ預かり、
-   デバイストークンを発行する。ブロブは PWA が包んだ暗号文で、サーバは中身を読めない。
+1. **デバイス登録**（PWA のセッションで認可）: PWA が生成したデバイストークンと、
+   デバイス公開鍵宛のブロブを 2 分だけ預かり、短命の fetchToken を返す。
+   ブロブは PWA が包んだ暗号文で、サーバは中身を読めない。
 2. **Bearer 認証**: `/api/v1/requests`（一覧・data・sign・deny）を、セッション Cookie か
    デバイストークンのどちらでも通す。可視範囲はトークンに紐づく鍵 ID の集合で絞る。
 3. 承認要求の FCM 送信（`internal/server/fcm.go`、HTTP v1 を stdlib で。鍵は
@@ -121,7 +128,7 @@ OpenPGP のパケット組み立てを実装しなくてよい。`mode=data` の
 | 鍵の解錠（HKDF + AES-GCM） | 実装。PWA と同じ式 |
 | digest 署名（32 byte → Ed25519） | 実装。OpenPGP.js の鍵で JVM テスト済み |
 | パスキー（Credential Manager + PRF） | **使えない**（実機で `[50152]`。DAL を Google が取得できない）→ 削除した |
-| デバイス鍵の登録（Keystore + 短命ブロブ） | 実装。PWA の ECDH 包みは vitest、アプリの解錠は JVM で署名まで確認済み |
+| デバイス鍵の登録（一時 EC 鍵 + 短命 fetchToken） | 実装。PWA の ECDH 包みは vitest、アプリの解錠は JVM で署名まで確認済み |
 | Bearer 認証（デバイストークン） | 実装。サーバのテストで登録・取得・署名・可視範囲を確認 |
 | 承認・拒否・一覧・ポーリング | 実装 |
 | FCM 通知 | サーバ送信はテスト済み。端末受け取りは未検証 |

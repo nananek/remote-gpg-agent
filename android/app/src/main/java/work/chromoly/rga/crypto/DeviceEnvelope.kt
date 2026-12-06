@@ -74,4 +74,9 @@ data class StoredDevice(
 
 /** PWA が包んだ平文（web/src/device.ts の payload と同じ形）。 */
 @Serializable
-data class DevicePayload(val v: Int = 1, val keys: List<StoredKey> = emptyList())
+data class DevicePayload(
+    val v: Int = 1,
+    /** 承認 API の長期トークン。URI には載せず、この封筒の中だけに入れる。 */
+    val token: String = "",
+    val keys: List<StoredKey> = emptyList(),
+)

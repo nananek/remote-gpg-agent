@@ -74,7 +74,7 @@ class MainActivity : FragmentActivity() {
         if (!isChangingConfigurations) vm.lock()
     }
 
-    /** Custom Tab から戻ってきた登録結果（work.chromoly.rga://paired#<id>.<token>）。 */
+    /** Custom Tab から戻ってきた登録結果（work.chromoly.rga://paired#<id>.<fetchToken>）。 */
     private fun handleIntent(intent: Intent?) {
         val uri = intent?.data ?: return
         if (!"work.chromoly.rga".equals(uri.scheme, ignoreCase = true)) return

@@ -12,6 +12,7 @@ import org.bouncycastle.openpgp.PGPSecretKeyRingCollection
 import org.bouncycastle.openpgp.PGPUtil
 import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator
 import org.bouncycastle.openpgp.operator.jcajce.JcePBESecretKeyDecryptorBuilder
+import java.security.MessageDigest
 import java.security.Security
 
 /**
@@ -92,6 +93,27 @@ object Pgp {
         signer.init(true, params)
         signer.update(digest, 0, digest.size)
         return signer.generateSignature()
+    }
+
+    /**
+     * OpenPGP v4 の署名対象 digest。`internal/client/digest.go` の SignedDigest と
+     * `web/src/pgp.ts` の openpgpDigest と同じ式で、クライアントが送った digest を
+     * 端末側で検算するために使う。
+     */
+    fun signedDigest(data: ByteArray, sigMeta: ByteArray): ByteArray {
+        val h = MessageDigest.getInstance("SHA-256")
+        h.update(data)
+        h.update(sigMeta)
+        h.update(byteArrayOf(4, 0xFF.toByte()))
+        h.update(
+            byteArrayOf(
+                (sigMeta.size ushr 24).toByte(),
+                (sigMeta.size ushr 16).toByte(),
+                (sigMeta.size ushr 8).toByte(),
+                sigMeta.size.toByte(),
+            ),
+        )
+        return h.digest()
     }
 
     /** テスト用: raw 署名を公開鍵で検証する。 */

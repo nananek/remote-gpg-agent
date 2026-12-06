@@ -96,9 +96,9 @@ func TestClaimedDevicesSurvive(t *testing.T) {
 	c := h.pwaClient(t)
 	setCookie(t, c, h, sid)
 	keyID := protocol.KeyIDFromFingerprint(fprForTest)
-	id, token := enrollDevice(t, h, c, []string{keyID}, "Zm9v")
+	id, _, fetchToken := enrollDeviceFull(t, h, c, []string{keyID}, "Zm9v")
 
-	resp, _ := getWithToken(t, c, h.webURL("/api/v1/device/"+id+"/blob"), token)
+	resp, _ := getWithToken(t, c, h.webURL("/api/v1/device/"+id+"/blob"), fetchToken)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("blob status = %d", resp.StatusCode)
 	}

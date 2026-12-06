@@ -8,6 +8,7 @@ import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import work.chromoly.rga.R
+import work.chromoly.rga.sanitizePreview
 
 /**
  * 通知は「何の署名か」と「誰からか」までしか載せない。データ本体・digest・
@@ -30,8 +31,8 @@ class RgaMessagingService : FirebaseMessagingService() {
             return
         }
 
-        val purpose = message.data["purpose"].orEmpty().ifEmpty { "署名要求" }
-        val client = message.data["clientName"].orEmpty()
+        val purpose = sanitizePreview(message.data["purpose"].orEmpty().ifEmpty { "署名要求" })
+        val client = sanitizePreview(message.data["clientName"].orEmpty())
         val body = if (client.isEmpty()) "$purpose が届いています" else "$client から $purpose"
 
         if (Build.VERSION.SDK_INT >= 26) {
