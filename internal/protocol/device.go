@@ -28,12 +28,17 @@ type DeviceEnrollRequest struct {
 	BlobB64 string `json:"blobB64"`
 	// KeyIDs はこの端末が承認できる鍵（envelope の可視範囲）。
 	KeyIDs []string `json:"keyIds"`
+	// Token は PWA が生成したデバイストークン。サーバはハッシュだけを持つ。
+	// 平文は PWA が BlobB64 の中に封印してアプリへ渡す（URI には載せない）。
+	Token string `json:"token"`
 }
 
 type DeviceEnrollResponse struct {
-	DeviceID  string `json:"deviceId"`
-	Token     string `json:"token"`
-	ExpiresAt string `json:"expiresAt"`
+	DeviceID string `json:"deviceId"`
+	// FetchToken はブロブを 1 回だけ取りに来るための短命トークン。
+	// 承認 API の Bearer には使えない。
+	FetchToken string `json:"fetchToken"`
+	ExpiresAt  string `json:"expiresAt"`
 }
 
 type DeviceBlobResponse struct {

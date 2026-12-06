@@ -35,23 +35,35 @@ func getWithToken(t *testing.T, c *http.Client, url, token string) (*http.Respon
 	return resp, out
 }
 
-// enrollDevice は PWA のセッションでデバイスを登録し、トークンを返す。
+// enrollDevice は PWA のセッションでデバイスを登録し、承認 API 用のトークンを返す。
 func enrollDevice(t *testing.T, h *testStack, c *http.Client, keyIDs []string, blob string) (string, string) {
 	t.Helper()
+	id, token, _ := enrollDeviceFull(t, h, c, keyIDs, blob)
+	return id, token
+}
+
+// enrollDeviceFull は承認 API 用トークンと、ブロブ取得用の短命 fetchToken を返す。
+func enrollDeviceFull(t *testing.T, h *testStack, c *http.Client, keyIDs []string, blob string) (string, string, string) {
+	t.Helper()
+	token, err := randomB64(protocol.DeviceTokenBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	resp, body := pwaPost(t, c, h.webURL("/api/v1/device/enroll"), map[string]any{
 		"label":   "pixel",
 		"blobB64": blob,
 		"keyIds":  keyIDs,
+		"token":   token,
 	}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("enroll status = %d (%v)", resp.StatusCode, body)
 	}
 	id, _ := body["deviceId"].(string)
-	token, _ := body["token"].(string)
-	if id == "" || token == "" {
-		t.Fatalf("enroll response is missing id or token: %v", body)
+	fetchToken, _ := body["fetchToken"].(string)
+	if id == "" || fetchToken == "" {
+		t.Fatalf("enroll response is missing id or fetchToken: %v", body)
 	}
-	return id, token
+	return id, token, fetchToken
 }
 
 func TestDeviceEnrollIssuesTokenAndHandsTheBlobOnce(t *testing.T) {
@@ -66,9 +78,9 @@ func TestDeviceEnrollIssuesTokenAndHandsTheBlobOnce(t *testing.T) {
 
 	keyID := protocol.KeyIDFromFingerprint(fprForTest)
 	blob := base64.StdEncoding.EncodeToString([]byte("sealed-keys"))
-	id, token := enrollDevice(t, h, c, []string{keyID}, blob)
+	id, token, fetchToken := enrollDeviceFull(t, h, c, []string{keyID}, blob)
 
-	resp, body := getWithToken(t, c, h.webURL("/api/v1/device/"+id+"/blob"), token)
+	resp, body := getWithToken(t, c, h.webURL("/api/v1/device/"+id+"/blob"), fetchToken)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("blob status = %d (%v)", resp.StatusCode, body)
 	}
@@ -76,10 +88,16 @@ func TestDeviceEnrollIssuesTokenAndHandsTheBlobOnce(t *testing.T) {
 		t.Fatalf("blob = %v", body["blobB64"])
 	}
 
-	// 2 回目は消えている。
+	// fetchToken は 1 回で消える（2 回目は認証として通らない）。
+	resp, _ = getWithToken(t, c, h.webURL("/api/v1/device/"+id+"/blob"), fetchToken)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("second fetch status = %d, want 401", resp.StatusCode)
+	}
+
+	// 承認 API のトークンではブロブを取りに行けない。
 	resp, _ = getWithToken(t, c, h.webURL("/api/v1/device/"+id+"/blob"), token)
-	if resp.StatusCode != http.StatusGone {
-		t.Fatalf("second fetch status = %d, want 410", resp.StatusCode)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("api token blob status = %d, want 401", resp.StatusCode)
 	}
 }
 
@@ -94,10 +112,10 @@ func TestDeviceBlobNeedsItsOwnToken(t *testing.T) {
 	setCookie(t, c, h, sid)
 
 	keyID := protocol.KeyIDFromFingerprint(fprForTest)
-	idA, _ := enrollDevice(t, h, c, []string{keyID}, "Zm9v")
-	_, tokenB := enrollDevice(t, h, c, []string{keyID}, "YmFy")
+	idA, _, _ := enrollDeviceFull(t, h, c, []string{keyID}, "Zm9v")
+	_, _, fetchB := enrollDeviceFull(t, h, c, []string{keyID}, "YmFy")
 
-	resp, _ := getWithToken(t, c, h.webURL("/api/v1/device/"+idA+"/blob"), tokenB)
+	resp, _ := getWithToken(t, c, h.webURL("/api/v1/device/"+idA+"/blob"), fetchB)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("cross-device blob status = %d, want 401", resp.StatusCode)
 	}

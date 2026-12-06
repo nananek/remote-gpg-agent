@@ -29,13 +29,15 @@ export function parseDeviceHash(hash: string): DeviceRequest | null {
   return { spki };
 }
 
-export function deviceReturnUrl(deviceId: string, token: string): string {
+export function deviceReturnUrl(deviceId: string, fetchToken: string): string {
   // カスタムスキームは authority の形（//host）でないと Android の intent-filter に
   // 一致しない。`scheme:/paired` だと host が無く、android:host="paired" に当たらない。
-  return `work.chromoly.rga://paired#${deviceId}.${token}`;
+  // ここに載せるのは短命で 1 回だけ使える fetchToken で、承認 API の
+  // デバイストークンは封印済み blob の中だけに入れる。
+  return `work.chromoly.rga://paired#${deviceId}.${fetchToken}`;
 }
 
-export async function sealForDevice(spki: Uint8Array): Promise<string> {
+export async function sealForDevice(spki: Uint8Array, token: string): Promise<string> {
   const peer = await crypto.subtle.importKey(
     'spki',
     spki as BufferSource,
@@ -56,6 +58,7 @@ export async function sealForDevice(spki: Uint8Array): Promise<string> {
 
   const payload = {
     v: 1,
+    token,
     keys: state.keys.map((k) => ({
       fingerprint: k.fingerprint,
       label: k.label,
@@ -86,8 +89,9 @@ export async function sealForDevice(spki: Uint8Array): Promise<string> {
 /** 鍵を包んで預け、アプリへ戻る URL を返す。 */
 export async function enrollDevice(spki: Uint8Array): Promise<string> {
   if (state.keys.length === 0) throw new Error('解錠してから端末を追加してください');
-  const blobB64 = await sealForDevice(spki);
+  const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const blobB64 = await sealForDevice(spki, token);
   const keyIds = state.keys.map((k) => k.fingerprint.slice(-16).toUpperCase());
-  const res = await api.enrollDevice({ label: 'android', blobB64, keyIds });
-  return deviceReturnUrl(res.deviceId, res.token);
+  const res = await api.enrollDevice({ label: 'android', blobB64, keyIds, token });
+  return deviceReturnUrl(res.deviceId, res.fetchToken);
 }

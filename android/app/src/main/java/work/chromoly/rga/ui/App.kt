@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import work.chromoly.rga.Approver
 import work.chromoly.rga.data.PendingRequest
+import work.chromoly.rga.sanitizePreview
 import java.time.Duration
 import java.time.Instant
 
@@ -419,17 +420,18 @@ private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: I
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    req.purpose.ifEmpty { "署名要求" },
+                    sanitizePreview(req.purpose.ifEmpty { "署名要求" }),
                     fontSize = 19.sp,
                     fontWeight = FontWeight.SemiBold,
                     lineHeight = 26.sp,
                     color = Pwa.Text,
                 )
                 Spacer(Modifier.height(4.dp))
-                Muted("${req.clientName.ifEmpty { "不明" }} / ${sizeLabel(req.dataSize)}")
+                Muted("${sanitizePreview(req.clientName.ifEmpty { "不明" })} / ${sizeLabel(req.dataSize)}")
+                Muted("鍵 ${req.keyFingerprint.takeLast(16).ifEmpty { "不明" }}", mono = true)
                 val origin = listOfNotNull(
-                    req.clientProcess.takeIf { it.isNotEmpty() }?.let { "プロセス $it" },
-                    req.clientUser.takeIf { it.isNotEmpty() }?.let { "ユーザー $it" },
+                    req.clientProcess.takeIf { it.isNotEmpty() }?.let { "プロセス ${sanitizePreview(req.clientProcess)}" },
+                    req.clientUser.takeIf { it.isNotEmpty() }?.let { "ユーザー ${sanitizePreview(req.clientUser)}" },
                 ).joinToString(" · ")
                 if (origin.isNotEmpty()) Muted("$origin（申告）")
                 if (req.clientArgv.isNotEmpty()) {
@@ -459,7 +461,7 @@ private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: I
         }
         if (req.description.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            Text(req.description, fontSize = 17.sp, lineHeight = 26.sp, color = Pwa.Text)
+            Text(sanitizePreview(req.description), fontSize = 17.sp, lineHeight = 26.sp, color = Pwa.Text)
         }
         PreviewBlock(req)
         if (req.mode != "digest") {
@@ -468,6 +470,9 @@ private fun RequestCard(vm: Approver, req: PendingRequest, busy: Boolean, now: I
         } else if (!req.dataAvailable) {
             Spacer(Modifier.height(12.dp))
             Warn("大きいデータのため、内容は端末に届いていません（digest のみ）。")
+        } else if (req.dataSize > Approver.SMALL_DATA_LIMIT) {
+            Spacer(Modifier.height(12.dp))
+            Warn("大きいデータのため、内容の全体は端末で確認できません（先頭のみ）。")
         }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -516,11 +521,15 @@ private fun PreviewBlock(req: PendingRequest) {
         Spacer(Modifier.height(8.dp))
         Muted(sanitizePreview(req.preview))
     }
+    if (req.dataSha256.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Muted("data SHA-256: ${req.dataSha256}", mono = true)
+    }
     when {
         binary -> {
             Spacer(Modifier.height(8.dp))
             Muted("${sizeLabel(req.dataSize)} のバイナリです。中身は表示しません。")
-            if (hex.isNotEmpty()) Muted("先頭: $hex …", mono = true)
+            if (hex.isNotEmpty()) Muted("OpenPGP 署名 digest 先頭: $hex …", mono = true)
         }
         body.isNotEmpty() -> {
             Spacer(Modifier.height(12.dp))
@@ -550,7 +559,7 @@ private fun PreviewBlock(req: PendingRequest) {
         }
         hex.isNotEmpty() -> {
             Spacer(Modifier.height(8.dp))
-            Muted("SHA-256 先頭: $hex …", mono = true)
+            Muted("OpenPGP 署名 digest 先頭: $hex …", mono = true)
         }
     }
 }
@@ -566,12 +575,6 @@ private fun looksBinary(b: ByteArray): Boolean {
     }
     return control.toDouble() / b.size > 0.05
 }
-
-private val controlChars = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]")
-private val bidiControls = Regex("[\\u202A-\\u202E\\u2066-\\u2069]")
-
-private fun sanitizePreview(s: String): String =
-    bidiControls.replace(controlChars.replace(s, "."), "")
 
 @Composable
 private fun rememberClockTick(): Instant {

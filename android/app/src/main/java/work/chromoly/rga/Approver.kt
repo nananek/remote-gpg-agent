@@ -127,9 +127,11 @@ class Approver(app: Application) : AndroidViewModel(app) {
         return "$base/#device=$spki"
     }
 
-    /** Custom Tab からの戻り。ブロブを取って復号し、保存を Activity に頼む。 */
-    fun onDevicePaired(deviceId: String, token: String) {
-        if (!deviceId.matches(Regex("[A-Za-z0-9_-]{16,32}")) || !token.matches(Regex("[A-Za-z0-9_-]{32,64}"))) {
+    /** Custom Tab からの戻り。fetchToken でブロブを取り、復号して保存を Activity に頼む。 */
+    fun onDevicePaired(deviceId: String, fetchToken: String) {
+        if (!deviceId.matches(Regex("[A-Za-z0-9_-]{16,32}")) ||
+            !fetchToken.matches(Regex("[A-Za-z0-9_-]{32,64}"))
+        ) {
             _state.value = _state.value.copy(error = "登録の戻り値が不正です")
             return
         }
@@ -144,16 +146,19 @@ class Approver(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, error = null)
             try {
-                val client = Api(base).apply { this.token = token }
+                val client = Api(base).apply { this.token = fetchToken }
                 val blob = client.deviceBlob(deviceId)
                 if (blob.blobB64.isEmpty()) throw IllegalStateException("受け渡し用のブロブが空でした")
                 val plain = DeviceEnvelope.decrypt(blob.blobB64, pair.private)
                 val payload = json.decodeFromString(DevicePayload.serializer(), plain)
                 if (payload.keys.isEmpty()) throw IllegalStateException("鍵が入っていませんでした")
+                if (!payload.token.matches(Regex("[A-Za-z0-9_-]{32,64}"))) {
+                    throw IllegalStateException("デバイストークンが入っていませんでした")
+                }
                 enrollPair = null
                 _state.value = _state.value.copy(
                     busy = false,
-                    sealPending = StoredDevice(deviceId = deviceId, token = token, keys = payload.keys),
+                    sealPending = StoredDevice(deviceId = deviceId, token = payload.token, keys = payload.keys),
                 )
             } catch (e: Exception) {
                 _state.value = _state.value.copy(busy = false, error = e.message ?: e.javaClass.simpleName)
@@ -306,6 +311,26 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 val device = store.open(cipher)
                 val digest = B64.decode(request.digestB64)
                 if (digest.size != 32) throw IllegalStateException("digest の長さが不正です")
+                // PWA と同じく、本体が同梱されている小さい要求は端末側で
+                // OpenPGP digest を計算し直す。表示した内容と署名対象を一致させる。
+                if (request.dataAvailable && request.dataSize <= SMALL_DATA_LIMIT) {
+                    val meta = B64.decode(request.sigMetaB64)
+                    val data = api.requestData(request.id)
+                    if (data.size != request.dataSize) {
+                        throw IllegalStateException("要求のデータ長が一致しません")
+                    }
+                    if (request.dataPreviewB64.isNotEmpty()) {
+                        val preview = B64.decode(request.dataPreviewB64)
+                        if (data.size < preview.size ||
+                            !data.copyOfRange(0, preview.size).contentEquals(preview)
+                        ) {
+                            throw IllegalStateException("要求のプレビューが署名対象と一致しません")
+                        }
+                    }
+                    if (!Pgp.signedDigest(data, meta).contentEquals(digest)) {
+                        throw IllegalStateException("要求の digest が署名対象と一致しません")
+                    }
+                }
                 val key = device.keys.firstOrNull {
                     it.fingerprint.equals(request.keyFingerprint, ignoreCase = true)
                 } ?: throw IllegalStateException("この鍵は端末にありません")
@@ -438,5 +463,8 @@ class Approver(app: Application) : AndroidViewModel(app) {
     companion object {
         const val KEY_URL = "server_url"
         const val KEY_FCM = "fcm_token"
+
+        /** PWA が本体と digest の対応を検証できるデータの上限（internal/client/digest.go）。 */
+        const val SMALL_DATA_LIMIT = 1 shl 20
     }
 }

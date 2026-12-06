@@ -62,13 +62,15 @@ describe('device enrolment', () => {
     ]);
     const spki = new Uint8Array(await crypto.subtle.exportKey('spki', device.publicKey));
 
-    const blob = await sealForDevice(spki);
+    const blob = await sealForDevice(spki, 'test-device-token');
     const plain = JSON.parse(await openOnDeviceSide(blob, device.privateKey)) as {
       v: number;
+      token: string;
       keys: { fingerprint: string; secret: string }[];
     };
 
     expect(plain.v).toBe(1);
+    expect(plain.token).toBe('test-device-token');
     expect(plain.keys).toHaveLength(1);
     expect(plain.keys[0].fingerprint).toContain('AAAA');
     expect(plain.keys[0].secret).toContain('PRIVATE KEY BLOCK');
@@ -84,7 +86,7 @@ describe('device enrolment', () => {
     const device = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
     const other = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
     const spki = new Uint8Array(await crypto.subtle.exportKey('spki', device.publicKey));
-    const blob = await sealForDevice(spki);
+    const blob = await sealForDevice(spki, 'test-device-token');
 
     await expect(openOnDeviceSide(blob, other.privateKey)).rejects.toThrow();
     state.clear();

@@ -48,6 +48,18 @@ class PgpTest {
     }
 
     @Test
+    fun `signed digest matches the client and PWA construction`() {
+        // internal/client/digest.go SignedDigest と同じ式で作った固定値。
+        val data = B64.decode("dHJlZSAwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3CgpmaXggdHlwbwo=")
+        val meta = B64.decode(
+            "BAAWCABdBQJlU/EACRCqqqqqqqqqqhYhBKqqqqqqqqqqqqqqqqqqqqqqqqqqNRQAAAAAABwAEHNh" +
+                "bHRAbm90YXRpb25zLm9wZW5wZ3Bqcy5vcmcAAQIDBAUGBwgJCgsMDQ4P",
+        )
+        val expected = B64.decode("cSzU6vEs7qG+T3EohI8mbXCgKHgf9f+MautLG/u1zkY=")
+        assertTrue(Pgp.signedDigest(data, meta).contentEquals(expected))
+    }
+
+    @Test
     fun `vault hkdf is deterministic and matches an independent implementation`() {
         val ikm = ByteArray(32) { it.toByte() }
         val salt = ByteArray(16) { (0x10 + it).toByte() }
