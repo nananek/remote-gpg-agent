@@ -82,6 +82,8 @@ class Approver(app: Application) : AndroidViewModel(app) {
     private var api: Api? = null
     private var poller: Job? = null
     private var enrollPair: KeyPair? = null
+    /** 解錠セッションごとの世代。古いポーリングの応答で状態を上書きしない。 */
+    private var pollGeneration = 0
     /** この画面で署名・拒否済みの要求。遅れて返ったポーリング結果で戻さない。 */
     private val resolved = mutableSetOf<String>()
 
@@ -191,6 +193,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 phase = Phase.Unlocked,
                 sealPending = null,
                 keyCount = pending.keys.size,
+                loading = true,
                 notice = "この端末を登録しました（鍵 ${pending.keys.size} 個）",
             )
             refreshPush()
@@ -224,6 +227,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 phase = Phase.Unlocked,
                 unlockRequested = false,
                 keyCount = device.keys.size,
+                loading = true,
                 error = null,
                 notice = null,
             )
@@ -239,6 +243,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
     }
 
     fun lock() {
+        pollGeneration++
         poller?.cancel()
         poller = null
         _state.value = _state.value.copy(
@@ -282,25 +287,31 @@ class Approver(app: Application) : AndroidViewModel(app) {
 
     fun refresh() {
         val api = api ?: return
+        val generation = pollGeneration
         _state.value = _state.value.copy(loading = true)
         viewModelScope.launch {
             runCatching { api.pending() }
                 .onSuccess { res ->
-                    _state.value = _state.value.copy(
-                        requests = res.requests.filter { it.id !in resolved },
-                        loading = false,
-                        error = null,
-                    )
+                    if (generation == pollGeneration) {
+                        _state.value = _state.value.copy(
+                            requests = res.requests.filter { it.id !in resolved },
+                            loading = false,
+                            error = null,
+                        )
+                    }
                 }
                 .onFailure { e ->
-                    _state.value = _state.value.copy(loading = false)
-                    if (e is work.chromoly.rga.data.ApiException && e.code == 401) tokenRejected()
+                    if (generation == pollGeneration) {
+                        _state.value = _state.value.copy(loading = false)
+                        if (e is work.chromoly.rga.data.ApiException && e.code == 401) tokenRejected()
+                    }
                 }
         }
     }
 
     /** サーバがトークンを受け付けない = 登録が消えた。やり直しに戻す。 */
     private fun tokenRejected() {
+        pollGeneration++
         poller?.cancel()
         poller = null
         store.clear()
@@ -398,10 +409,13 @@ class Approver(app: Application) : AndroidViewModel(app) {
     private fun startPolling() {
         poller?.cancel()
         val api = api ?: return
+        val generation = ++pollGeneration
         poller = viewModelScope.launch {
             _state.value = _state.value.copy(loading = true)
             while (isActive) {
-                runCatching { api.pending() }
+                val result = runCatching { api.pending() }
+                if (!isActive || generation != pollGeneration) return@launch
+                result
                     .onSuccess { res ->
                         _state.value = _state.value.copy(
                             requests = res.requests.filter { it.id !in resolved },
