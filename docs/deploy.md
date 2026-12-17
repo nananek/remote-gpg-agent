@@ -44,8 +44,9 @@ CI（`.github/workflows/image.yml`）が main への push と `v*` タグで
 どれも同じサーバ・同じ vault につながる。クライアント証明書は端末の識別に使うだけで、
 署名できる鍵の範囲は証明書では制限しない。
 
-発行し直しても古い証明書は失効しない（サーバは CRL/OCSP を見ていない）。古い証明書は
-有効期限（825 日）まで通り続けるので、1 台だけ確実に切るには CA ごと作り直して
+発行し直しても古い証明書は自動では失効しない（サーバは CRL/OCSP を見ていない）。古い証明書を
+切るには `RGA_REVOKED_CLIENT_FPS` にその証明書の SHA-256 fingerprint を入れてサーバを再起動する
+（`rga.env` を参照。有効期限は 825 日）。全クライアントを一括で切るには CA ごと作り直して
 `server.pem` と全クライアントの証明書を配り直す。端末を手放すときはこの点に注意する。
 
 ## 3. 配備先にファイルを置く
@@ -103,6 +104,10 @@ RGA_BOOTSTRAP_TOKEN=...
 # RGA_REQUEST_TTL_SEC=900
 # 任意: 端末追加（QR + WebRTC）の pairing の寿命（秒）。既定 120。
 # RGA_PAIRING_TTL_SEC=120
+# 任意: 失効させたクライアント証明書の SHA-256 fingerprint（カンマ区切り）。
+#   openssl x509 -in <client>.pem -noout -fingerprint -sha256
+# 一致する証明書は mTLS のハンドシェイクで拒否する。変更後は再起動。
+# RGA_REVOKED_CLIENT_FPS=
 ```
 
 VAPID 鍵とブートストラップトークンは生成する:

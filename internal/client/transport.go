@@ -39,7 +39,7 @@ func New(cfg *Config) (*Client, error) {
 	}
 
 	want := strings.ToUpper(strings.ReplaceAll(cfg.ServerFingerprintSHA256, ":", ""))
-	tr := &http.Transport{TLSClientConfig: &tls.Config{
+	tr := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{
 		RootCAs:      pool,
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS12,
