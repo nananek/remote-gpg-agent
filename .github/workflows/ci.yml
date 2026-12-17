@@ -47,10 +47,8 @@ jobs:
     defaults:
       run:
         working-directory: web
-    env:
-      # web/dist は `make web`（NODE_ENV=development）で作ったものが commit されている。
-      # 本番ビルドで上書きするとハッシュが変わり、dist 一致チェックが常に落ちる。
-      NODE_ENV: development
+    # NODE_ENV は設定しない。development にすると vite build も開発ビルドになり、
+    # dist に dev 専用のコードが入る。
     steps:
       - uses: actions/checkout@v7
 
