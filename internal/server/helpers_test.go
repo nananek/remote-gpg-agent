@@ -50,6 +50,13 @@ func writeTestCerts(t *testing.T, dir string) (caPath, serverCert, serverKey, cl
 
 func newTestServer(t *testing.T) *testStack {
 	t.Helper()
+	return newTestServerWith(t, nil)
+}
+
+// newTestServerWith は cfg を書き換えてからサーバを起動する。clientCert には
+// テスト用クライアント証明書のパスが渡る。
+func newTestServerWith(t *testing.T, mutate func(cfg *Config, clientCert string)) *testStack {
+	t.Helper()
 	dir := t.TempDir()
 	caPath, serverCert, serverKey, clientCert, clientKey := writeTestCerts(t, dir)
 
@@ -71,6 +78,9 @@ func newTestServer(t *testing.T) *testStack {
 		PollInterval:   20 * time.Millisecond,
 		PollDeadline:   300 * time.Millisecond,
 		RequestTTL:     time.Minute,
+	}
+	if mutate != nil {
+		mutate(cfg, clientCert)
 	}
 
 	srv, err := New(cfg, silentLogger())

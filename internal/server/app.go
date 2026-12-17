@@ -2,13 +2,17 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -119,11 +123,23 @@ func (s *Server) tlsConfig() (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	revoked := s.cfg.RevokedClientFingerprints
 	return &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		ClientCAs:    pool,
 		MinVersion:   tls.VersionTLS12,
+		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			if len(revoked) == 0 || len(rawCerts) == 0 {
+				return nil
+			}
+			sum := sha256.Sum256(rawCerts[0])
+			fp := strings.ToUpper(hex.EncodeToString(sum[:]))
+			if _, ok := revoked[fp]; ok {
+				return fmt.Errorf("失効したクライアント証明書です: %s", fp)
+			}
+			return nil
+		},
 	}, nil
 }
 

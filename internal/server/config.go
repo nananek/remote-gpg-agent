@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strconv"
@@ -40,6 +41,9 @@ type Config struct {
 	PollDeadline   time.Duration
 	RequestTTL     time.Duration
 	PairingTTL     time.Duration
+	// 失効させたクライアント証明書の SHA-256 fingerprint（大文字 64 桁 hex、コロンなし）。
+	// ハンドシェイク時に、ここにある証明書を拒否する。
+	RevokedClientFingerprints map[string]struct{}
 }
 
 func Load() (*Config, error) {
@@ -73,6 +77,11 @@ func Load() (*Config, error) {
 		RequestTTL:        time.Duration(protocol.RequestTTLSec) * time.Second,
 		PairingTTL:        protocol.PairingTTL,
 	}
+	revoked, err := parseFingerprints(os.Getenv("RGA_REVOKED_CLIENT_FPS"))
+	if err != nil {
+		return nil, err
+	}
+	c.RevokedClientFingerprints = revoked
 	if v := os.Getenv("RGA_REQUEST_TTL_SEC"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			c.RequestTTL = time.Duration(n) * time.Second
@@ -115,4 +124,25 @@ func splitList(v string) []string {
 		}
 	}
 	return out
+}
+
+// parseFingerprints はカンマ区切りの SHA-256 fingerprint を正規化する。
+// コロンと空白を除いて大文字 64 桁 hex に揃え、形式が違えばエラーにする。
+func parseFingerprints(v string) (map[string]struct{}, error) {
+	items := splitList(v)
+	if len(items) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]struct{}, len(items))
+	for _, raw := range items {
+		fp := strings.ToUpper(strings.NewReplacer(":", "", " ", "").Replace(raw))
+		if len(fp) != 64 {
+			return nil, fmt.Errorf("RGA_REVOKED_CLIENT_FPS: fingerprint は 64 桁の hex で指定してください: %q", raw)
+		}
+		if _, err := hex.DecodeString(fp); err != nil {
+			return nil, fmt.Errorf("RGA_REVOKED_CLIENT_FPS: fingerprint は 64 桁の hex で指定してください: %q", raw)
+		}
+		out[fp] = struct{}{}
+	}
+	return out, nil
 }
