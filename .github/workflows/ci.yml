@@ -56,7 +56,8 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          # dist は commit 済みでバイト単位の一致を検するため、Node を固定する。
+          node-version: 26.15.0
           cache: npm
           cache-dependency-path: web/package-lock.json
 
