@@ -17,3 +17,6 @@ dependencyResolutionManagement {
 rootProject.name = "rga-android"
 
 include(":app")
+
+include(":shared")
+include(":desktop")
