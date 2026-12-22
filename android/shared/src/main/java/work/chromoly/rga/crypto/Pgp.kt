@@ -1,5 +1,6 @@
 package work.chromoly.rga.crypto
 
+import org.bouncycastle.bcpg.ArmoredOutputStream
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
@@ -12,6 +13,7 @@ import org.bouncycastle.openpgp.PGPSecretKeyRingCollection
 import org.bouncycastle.openpgp.PGPUtil
 import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator
 import org.bouncycastle.openpgp.operator.jcajce.JcePBESecretKeyDecryptorBuilder
+import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import java.security.Security
 
@@ -50,6 +52,13 @@ object Pgp {
 
     fun userId(secret: PGPSecretKey): String =
         secret.publicKey.userIDs.asSequence().firstOrNull() ?: "(uid なし)"
+
+    /** 秘密鍵から armored 公開鍵を取り出す（デスクトップの「公開鍵をコピー」用）。 */
+    fun armoredPublicKey(armoredSecret: String): String {
+        val out = ByteArrayOutputStream()
+        ArmoredOutputStream(out).use { armor -> readSecret(armoredSecret).publicKey.encode(armor) }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
 
     /** 秘密鍵 packet の seed（32 byte）。MPI は先頭の 0 が落ちているので左詰めする。 */
     fun seed(secret: PGPSecretKey): ByteArray {
