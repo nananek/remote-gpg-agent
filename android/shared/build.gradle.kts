@@ -28,3 +28,9 @@ tasks.withType<Test>().configureEach {
     // The crypto tests run on the JVM with BouncyCastle and need no device.
     useJUnit()
 }
+
+// Reproducible dependency resolution: the exact resolved versions
+// (including transitives) are pinned in gradle.lockfile.
+dependencyLocking {
+    lockAllConfigurations()
+}

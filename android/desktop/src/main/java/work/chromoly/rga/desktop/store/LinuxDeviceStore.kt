@@ -12,6 +12,12 @@ import work.chromoly.rga.crypto.StoredDevice
  * 項目の識別は service / account で行う。設計メモの属性
  * （application=work.chromoly.rga、kind=device-store、version=1）は
  * この2値へ写す。java-keyring の公開APIでは任意属性を付けられないため。
+ *
+ * バックエンドの例外は握り潰さない。不在だけが load の null と clear の
+ * 正常終了になり、アクセス失敗と重複（同一識別子に複数項目がある状態。
+ * java-keyring の Freedesktop 実装が例外で検出する）は呼び出し側へ伝わる。
+ * 重複を全件消す修復は java-keyring の公開APIではできない（項目を列挙・
+ * 個別削除する手段が無い）。docs/linux.md の「未確認のこと」参照。
  */
 class LinuxDeviceStore(private val backend: SecretBackend) {
     private val json = Json { ignoreUnknownKeys = true }

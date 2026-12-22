@@ -25,3 +25,9 @@ dependencies {
 tasks.withType<Test>().configureEach {
     useJUnit()
 }
+
+// Reproducible dependency resolution: the exact resolved versions
+// (including transitives) are pinned in gradle.lockfile.
+dependencyLocking {
+    lockAllConfigurations()
+}
