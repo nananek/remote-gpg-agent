@@ -146,6 +146,55 @@ Web（web/）は Vitest 60件 passed（9ファイル）で、`npm run build` 後
 変更は戻りコード `deviceId.fetchToken` の表示とコピーボタンの追加のみで、
 既存の `work.chromoly.rga://paired#...` を開く「アプリに戻る」ボタンは維持している。
 
+## 配布
+
+Linux デスクトップ版の .deb は GitHub Pages で配る。配布の定義は
+`.github/workflows/dist.yml` にあり、タグ `v*` の push と `workflow_dispatch` で起動する。
+
+- 配布 URL: [https://nananek.github.io/remote-gpg-agent/](https://nananek.github.io/remote-gpg-agent/)
+- 更新情報: [https://nananek.github.io/remote-gpg-agent/dist/latest.json](https://nananek.github.io/remote-gpg-agent/dist/latest.json)
+
+パッケージは `https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_<版>-1_amd64.deb` に置く。
+版が 0.1.0 なら [remote-gpg-agent_0.1.0-1_amd64.deb](https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.1.0-1_amd64.deb) になる。
+
+配布物に GPG 署名は付けない。完全性は latest.json の sha256 と Pages の HTTPS で担保する。
+
+### latest.json の形式
+
+```json
+{
+  "version": "0.1.0",
+  "file": "remote-gpg-agent_0.1.0-1_amd64.deb",
+  "sha256": "<.deb の sha256>",
+  "url": "https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.1.0-1_amd64.deb"
+}
+```
+
+### インストールと sha256 検証
+
+`latest.json` と .deb を同じディレクトリにダウンロードして次を実行し、
+`sha256sum` の出力が latest.json の `sha256` と一致することを確かめる。
+
+```sh
+sha256sum remote-gpg-agent_<版>-1_amd64.deb
+cat latest.json
+sudo apt install ./remote-gpg-agent_<版>-1_amd64.deb
+```
+
+### タグを打つと配布される流れ
+
+1. main に版を上げたコミットを置き、`v<版>`（例: `v0.2.0`）のタグを push する。
+2. dist ワークフローがタグ名から先頭の `v` を除いた版を `VERSION_NAME` にし、
+   `./gradlew :desktop:packageDeb -PrgaVersion="$VERSION_NAME"` で .deb を作る。
+   `-PrgaVersion` を指定しない既定値は 0.1.0 のまま。
+3. ビルドした .deb を `public/dist/` に置き、`public/dist/latest.json` と
+   ランディングページ `public/index.html` を作る。
+4. `actions/upload-pages-artifact` で `public/` を上げ、`actions/deploy-pages` で
+   GitHub Pages にデプロイする。
+
+`workflow_dispatch` で手動実行したときは版を 0.1.0 にする。
+初回だけ、リポジトリの Settings > Pages で Source を GitHub Actions にしておく必要がある。
+
 ## 未確認のこと
 
 - GUI の実画面確認。検証 VM にはデスクトップ環境が無く、Compose のコンパイル・
@@ -153,7 +202,8 @@ Web（web/）は Vitest 60件 passed（9ファイル）で、`npm run build` 後
   操作、xdg-open で既定ブラウザが開くこと、クリップボードへの公開鍵コピー、OS の
   login keyring がロックされているときの画面表示は未確認。
   ロック中の Secret Service 取得が例外を伝播すること自体は上のゲートで確認した。
-- `:desktop:packageDeb` の実地確認。jpackage が fakeroot を要求するため未実施。
+- GitHub Actions 上でのタグ push によるビルドと GitHub Pages へのデプロイ。
+  ローカルでは packageDeb と latest.json の生成まで確認したが、実際の Pages への配信は未確認。
 - Android アプリの assembleDebug の完走。検証環境から dl.google.com への
   TLS ハンドシェイクが切断され、既存依存の解決で止まったため未確認。
   :app の Kotlin コンパイルへ到達することと、その過程で見つけた
