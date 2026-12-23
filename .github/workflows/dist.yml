@@ -1,0 +1,184 @@
+name: dist
+
+# Linux デスクトップ版の .deb を gh-pages ブランチの dist/ に置く。
+# タグ v* ではタグ名から v を除いた版、手動実行では 0.1.0 を使う。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gh-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot
+
+      - name: Resolve version
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.1.0"
+          fi
+          # Debian パッケージの版として使える文字だけを通し、経路や HTML への混入を防ぐ。
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9][A-Za-z0-9.+~-]*$'; then
+            echo "invalid package version: $version" >&2
+            exit 1
+          fi
+          echo "VERSION_NAME=$version" >> "$GITHUB_ENV"
+
+      - name: Build Debian package
+        working-directory: android
+        run: ./gradlew --no-daemon :desktop:packageDeb -PrgaVersion="$VERSION_NAME"
+
+      - name: Prepare dist files
+        run: |
+          set -euo pipefail
+          rm -rf -- stage-dist
+          mkdir -p stage-dist
+          deb_dir="android/desktop/build/compose/binaries/main/deb"
+          dist_file="remote-gpg-agent_${VERSION_NAME}-1_amd64.deb"
+          dist_path="${deb_dir}/${dist_file}"
+          if [ ! -f "$dist_path" ]; then
+            echo "expected package not found: $dist_path" >&2
+            ls -l "$deb_dir" >&2 || true
+            exit 1
+          fi
+          cp "$dist_path" "stage-dist/${dist_file}"
+          dist_sha256=$(sha256sum "stage-dist/${dist_file}" | cut -d' ' -f1)
+          dist_url="https://nananek.github.io/remote-gpg-agent/dist/${dist_file}"
+
+          cat > stage-dist/latest.json <<EOF
+          {
+            "version": "${VERSION_NAME}",
+            "file": "${dist_file}",
+            "sha256": "${dist_sha256}",
+            "url": "${dist_url}"
+          }
+          EOF
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-dist
+          path: stage-dist
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-dist
+          path: stage-dist
+
+      - name: Publish dist to gh-pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(python3 - <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import re
+          import sys
+
+          dist = pathlib.Path("stage-dist")
+          entries = sorted(p.name for p in dist.iterdir())
+          meta_path = dist / "latest.json"
+          if not meta_path.is_file():
+              sys.exit("latest.json is missing")
+          meta = json.loads(meta_path.read_text(encoding="utf-8"))
+          version = meta.get("version", "")
+          if not re.fullmatch(r"[0-9][A-Za-z0-9.+~-]*", version):
+              sys.exit(f"invalid version in latest.json: {version!r}")
+          deb_name = f"remote-gpg-agent_{version}-1_amd64.deb"
+          if meta.get("file") != deb_name:
+              sys.exit(f"unexpected file in latest.json: {meta.get('file')!r}")
+          if entries != sorted(["latest.json", deb_name]):
+              sys.exit(f"unexpected staged files: {entries!r}")
+          if meta.get("url") != f"https://nananek.github.io/remote-gpg-agent/dist/{deb_name}":
+              sys.exit(f"unexpected url in latest.json: {meta.get('url')!r}")
+          digest = hashlib.sha256((dist / deb_name).read_bytes()).hexdigest()
+          if meta.get("sha256") != digest:
+              sys.exit("sha256 in latest.json does not match the package")
+          print(version)
+          PY
+          )
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # dist/ だけを最新の .deb と latest.json に置き換え、F-Droid 側には触れない。
+          rm -rf -- dist
+          mkdir -p dist
+          cp stage-dist/* dist/
+
+          git add -A -- dist
+          outside=$(git diff --cached --name-only | grep -v '^dist/' || true)
+          if [ -n "$outside" ]; then
+            echo "unexpected changes outside dist/:" >&2
+            printf '%s\n' "$outside" >&2
+            exit 1
+          fi
+          if git diff --cached --quiet; then
+            echo "dist/ is already up to date"
+            exit 0
+          fi
+          git commit -m "dist: publish remote-gpg-agent ${version}"
+
+          server="${GITHUB_SERVER_URL:-https://github.com}"
+          auth_url="${server%%://*}://x-access-token:${GH_TOKEN}@${server#*://}/${GITHUB_REPOSITORY}.git"
+          git remote set-url origin "$auth_url"
+
+          # F-Droid 側の更新と競合しないよう、push 直前に最新の gh-pages へ rebase する。
+          for attempt in 1 2 3 4 5; do
+            if git fetch origin +refs/heads/gh-pages:refs/remotes/origin/gh-pages; then
+              if ! git rebase refs/remotes/origin/gh-pages; then
+                git rebase --abort || true
+                echo "rebase onto gh-pages failed" >&2
+                exit 1
+              fi
+              if git push origin HEAD:refs/heads/gh-pages; then
+                exit 0
+              fi
+            fi
+            echo "push attempt ${attempt} failed; retrying" >&2
+            sleep $((attempt * 5))
+          done
+          echo "failed to push gh-pages after retries" >&2
+          exit 1
