@@ -2,8 +2,7 @@
 
 Android アプリと同じ承認体験を Linux デスクトップで提供するクライアント。
 設計の正は docs/android.md と設計メモで、ここには Linux 側の構成と現状だけを書く。
-マイルストーン1として、共有 JVM モジュールと Secret Service 保管層までを実装した。
-画面（Compose Multiplatform）と登録フローは次のマイルストーンで実装する。
+マイルストーン2として、Compose Multiplatform の画面と端末登録フローまで実装した。
 
 ## モジュール構成
 
@@ -13,10 +12,14 @@ Gradle ビルド（android/ 配下）は3モジュールになった。
 | --- | --- |
 | :app | Android アプリ。従来どおり |
 | :shared | 純 JVM の共有コード。crypto（Pgp、Vault、DeviceEnvelope、B64）、TextSanitizer、data（Protocol、Api）と、その JVM テスト |
-| :desktop | Linux デスクトップ。マイルストーン1では保管層と設定だけ |
+| :desktop | Linux デスクトップ。保管層と設定、Compose Multiplatform の画面、DesktopApprover、登録フロー |
 
 :shared へ移したことで、TextSanitizer の sanitizePreview はモジュールを
 またいで使うため internal から通常の公開関数へ変えた。
+Api は `x-rga-client` の値をコンストラクタ引数にし、既定値 `android` で
+Android 版の挙動を変えず、デスクトップからは `linux` を渡す。
+なおサーバ側（internal/）はこのヘッダ値を読んでおらず、表示・集計への影響はない
+（値を使っているのは PWA の `pwa` のみ）。
 
 ## 保管層
 
@@ -38,7 +41,7 @@ Gradle ビルド（android/ 配下）は3モジュールになった。
   "Too many stored credentials match ..." の例外で検出するので、取得・保存・削除の
   いずれでも黙って1件を選ばず例外になる。ただし重複を全件消す修復はできない。
   java-keyring の公開 API には項目を列挙・個別削除する手段が無いためで、
-  実バックエンドでの重複時の挙動確認とあわせてマイルストーン2のゲートとする。
+  実バックエンドでの確認結果は下のゲート節に書く。
 - LinuxConfig はサーバ URL など秘密でない設定だけを
   ~/.config/remote-gpg-agent/linux.json（権限 600）へ置く。
   トークンと秘密鍵はここへ書かない。書き込みは一時ファイル（権限 600 を
@@ -48,32 +51,109 @@ Gradle ビルド（android/ 配下）は3モジュールになった。
 - 依存の再現性のため、:shared と :desktop では Gradle の dependency locking を
   有効にし、解決された版（推移依存を含む）を gradle.lockfile に固定している。
 
+## 解錠と秘密の置き場所
+
+- 解錠は Secret Service（OS の login keyring）のロック解除に委譲する。
+  Linux 版には生体認証も独自のパスフレーズも無い。ロック画面のボタンは
+  保管庫から StoredDevice を読むだけで、ロック中の例外はそのまま画面に出す。
+- デバイストークン・秘密鍵は Secret Service の1項目だけに保存する。
+  ディスク上の設定ファイルやログには書かない。
+- 一時 EC P-256 鍵と fetchToken は登録中だけメモリに置き、ファイルへ書かない。
+  署名要求のたびに LinuxDeviceStore を読み直し、その時点の鍵で署名する。
+- 削除（登録取り消し）は LinuxDeviceStore.clear()。バックエンドの削除が例外を
+  投げた場合は成功扱いにせず、例外の内容を画面のエラーとして出す。
+
+## 画面と登録フロー
+
+1画面のウィンドウ構成で、次の画面を持つ（Compose Multiplatform 1.13.0、Material3）。
+
+1. サーバ URL 設定（https:// のみ、LinuxConfig に保存）
+2. 端末登録（ブラウザで PWA の `#device=<base64url(SPKI)>` を開き、貼り付けた戻りコードを処理）
+3. ロック・読み込み（Secret Service から読み込むボタン。キーチェーンがロック中ならエラーをそのまま表示）
+4. 承認待ち一覧（3 秒ごとのポーリング、残り時間表示）
+5. 要求詳細（プレビュー、digest、dataSha256。1 MiB 超や本体未着は
+   「内容は検証できません（content cannot be verified）」、mode=data は明示的に拒否）
+6. 鍵一覧（fingerprint、uid、公開鍵のコピー）
+7. 設定（サーバ URL の変更、登録の取り消し・削除、失敗時は例外をそのまま表示）
+
+登録フローの詳細:
+
+1. 端末登録画面で一時的な EC P-256 鍵対を作り（:shared の DeviceEnvelope）、
+   `<serverUrl>/#device=<base64url(SPKI)>` を既定のブラウザ（xdg-open、だめなら
+   java.awt.Desktop.browse）で開く。秘密鍵は保存しない。
+2. PWA が戻りコード `deviceId.fetchToken` を表示するので、貼り付ける。
+   形式は Android の deep-link フラグメントと同じ検証
+   （deviceId 16..32、fetchToken 32..64 の `[A-Za-z0-9_-]`）。
+3. fetchToken を Api.token に設定して `GET /api/v1/device/{deviceId}/blob` を1回だけ取得し、
+   DeviceEnvelope で復号して StoredDevice を LinuxDeviceStore に保存する。
+   失敗時は例外を画面に出し、保存しない。この中核は EnrollmentCore として
+   ブロブ取得を差し替え可能にしてあり、JVM テストでフェイク取得を使う。
+4. 保存後は解錠状態にして一覧ポーリングを開始する。
+
+## 実 Secret Service ゲート結果
+
+`gradle:9.9.3-jdk17` コンテナ内（root）で `gnome-keyring` と `dbus` を入れ、
+`dbus-run-session` の下で `printf ... | gnome-keyring-daemon --daemonize --unlock`
+を実行して Secret Service 実体を立て、`RGA_REAL_KEYRING=1` で
+`SecretServiceBackendRealTest` を実行した（`--unlock --start` の組み合わせは
+失敗し login collection が作られないため使わない）。
+
+- 実行結果: `SecretServiceBackendRealTest` 1 件 passed。
+- 実 SecretServiceBackend（java-keyring 経由）で、保存→取得、同一識別子への上書き、
+  不在項目の取得が null、不在項目の削除が成功、削除後の取得が null、を確認した。
+- 重複: 低レベル API（org.freedesktop.secret.simple.SimpleCollection の
+  createItem、replace=false 相当）で同じ service/account の項目をもう1件作ったところ、
+  取得は `com.github.javakeyring.PasswordAccessException: Too many stored credentials match
+  <service> account: device-store/v1` で失敗し、黙って1件を選ばなかった。
+  重複の全件削除は java-keyring の公開 API では列挙・個別削除の手段が無くできない
+  （低レベル API 側にしか手段が無い）。
+- ロック中: login collection をロックしてから取得したところ、例外が伝播し null には
+  ならなかった。実際に観測したのは
+  `java.lang.NullPointerException: Cannot read the array length because "value" is null`
+  で、java-keyring 内部（空の secret 値）の NullPointerException だった。
+  PasswordAccessException ではなく、不在扱いにもならなかった。
+
 ## 確認した組み合わせ
 
 - Gradle 9.9.3、Kotlin 2.4.21、JDK 17 で :shared と :desktop がビルドでき、テストが通る。
-- Compose Multiplatform 1.13.0 の最小のデスクトップ画面（Material3）が
-  同じ組み合わせでコンパイルできることを、別の小さなプロジェクトで確認した。
-  :desktop への Compose 導入は画面のマイルストーンで行う。
+- Compose Multiplatform 1.13.0（org.jetbrains.compose、Material3 は 1.13.0 の
+  推移解決で 1.9.0）で :desktop の画面と DesktopApprover がコンパイル・テストできる。
+- `:desktop:createDistributable` が成功し、アプリイメージ（約 138 MB）が出力される。
+- Android アプリは従来の依存（Base の android app）のままで、API の既定値も `android` のまま。
+- google() リポジトリは content filter で androidx / com.android / com.google 系の
+  group に限定し、JetBrains Compose の解決を dl.google.com へ向けない。
 
 ## テスト
 
 JDK 17 と Gradle 9.9.3 で、android/ 配下で実行する。
+検証では `gradle:9.9.3-jdk17` コンテナ（`--net=host`、VM の CA を JDK cacerts へ取り込み、
+作業ツリーをマウント）で同じコマンドを実行した。
 
     ./gradlew :shared:test :desktop:test
 
-- :shared は PgpTest 6件と DeviceEnvelopeTest 1件（どちらも従来の JVM テストをそのまま移したもの）
-- :desktop は LinuxDeviceStoreTest 3件と SecretBackendTest 6件（どちらもフェイクの
-  バックエンド。例外の伝播と不在メッセージの分類を確かめる）と LinuxConfigTest 6件
+- :shared は PgpTest 6件と DeviceEnvelopeTest 1件（合計 7件）。従来の JVM テストのまま
+- :desktop は 25件 passed＋ゲート用 1件 skipped（環境変数なし）。
+  - DesktopApproverTest 4件（MockWebServer での `x-rga-client: linux` 登録確認、HTTP 401 で
+    登録画面へ戻る、ポーリング失敗でエラーを出し既存一覧と解錠状態を壊さない、削除失敗を
+    成功扱いにしない）
+  - EnrollmentCoreTest 6件（戻りコードの妥当性・不正、実 DeviceEnvelope 相当の封印ブロブの
+    復号と保存、誤った fetchToken・取得失敗・不正コードで保存しないこと）
+  - LinuxConfigTest 6件、LinuxDeviceStoreTest 3件、SecretBackendTest 6件（フェイクのバックエンド）
+  - SecretServiceBackendRealTest 1件は `RGA_REAL_KEYRING=1` のときだけ実行し、それ以外は skipped。
+    実 Secret Service では上のゲート節のとおり 1件 passed を別途確認した
+
+Web（web/）は Vitest 60件 passed（9ファイル）で、`npm run build` 後の web/dist を更新した。
+変更は戻りコード `deviceId.fetchToken` の表示とコピーボタンの追加のみで、
+既存の `work.chromoly.rga://paired#...` を開く「アプリに戻る」ボタンは維持している。
 
 ## 未確認のこと
 
-- Secret Service の実体（GNOME Keyring など）に対する保存・取得・削除の実地確認。
-  検証した VM には D-Bus のセッションバスはあったが、Secret Service の提供者が
-  居なかった。実機か、keyring を立てた環境で確認する。マイルストーン2のゲートとする。
-  あわせて、同一識別子に複数項目を作った状態で取得・削除が例外になること、
-  ロック中に「未登録」と誤認しないことも実バックエンドで確認する（重複の
-  全件削除による修復は java-keyring の公開 API ではできないため、手順は
-  その確認結果を受けて決める）。
+- GUI の実画面確認。検証 VM にはデスクトップ環境が無く、Compose のコンパイル・
+  画面コードのテスト・createDistributable までしか確認できていない。実機での表示・
+  操作、xdg-open で既定ブラウザが開くこと、クリップボードへの公開鍵コピー、OS の
+  login keyring がロックされているときの画面表示は未確認。
+  ロック中の Secret Service 取得が例外を伝播すること自体は上のゲートで確認した。
+- `:desktop:packageDeb` の実地確認。jpackage が fakeroot を要求するため未実施。
 - Android アプリの assembleDebug の完走。検証環境から dl.google.com への
   TLS ハンドシェイクが切断され、既存依存の解決で止まったため未確認。
   :app の Kotlin コンパイルへ到達することと、その過程で見つけた

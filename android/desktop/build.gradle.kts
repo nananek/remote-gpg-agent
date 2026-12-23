@@ -1,13 +1,15 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.compose.multiplatform)
 }
 
-// Linux desktop app (milestone 1: storage layer only; UI comes later).
-// Secrets live in the Secret Service via java-keyring; nothing secret is
-// ever written to a plain file.
+// Linux デスクトップアプリ。秘密は Secret Service（java-keyring）に置き、
+// 画面は Compose Multiplatform。解錠は OS の login keyring に委ねる。
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
@@ -18,12 +20,29 @@ dependencies {
     implementation(project(":shared"))
     implementation(libs.java.keyring)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.bouncycastle.prov)
+    implementation(libs.bouncycastle.pg)
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
 
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
 }
 
 tasks.withType<Test>().configureEach {
     useJUnit()
+}
+
+compose.desktop {
+    application {
+        mainClass = "work.chromoly.rga.desktop.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.Deb)
+            packageName = "remote-gpg-agent"
+            packageVersion = "0.1.0"
+        }
+    }
 }
 
 // Reproducible dependency resolution: the exact resolved versions
