@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  * rga-server の PWA 面（443）をそのまま使う。セッションは Cookie なので
  * OkHttp の CookieJar に預け、mTLS は使わない（証明書はマシン client 用）。
  */
-class Api(baseUrl: String) {
+class Api(baseUrl: String, private val clientName: String = "android") {
     val base: String = baseUrl.trim().trimEnd('/')
 
     /** 端末のデバイストークン。解錠後に設定する。 */
@@ -52,7 +52,7 @@ class Api(baseUrl: String) {
     private fun request(path: String): Request.Builder {
         val b = Request.Builder()
             .url(base + path)
-            .header("x-rga-client", "android")
+            .header("x-rga-client", clientName)
         token?.let { b.header("authorization", "Bearer $it") }
         return b
     }

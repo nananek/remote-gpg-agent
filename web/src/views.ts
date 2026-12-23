@@ -104,17 +104,36 @@ export function renderDeviceConfirm(params: {
 }
 
 export function renderDeviceDone(params: { url: string; keys: number }): void {
+  const returnCode = params.url.includes('#') ? params.url.slice(params.url.indexOf('#') + 1) : '';
   root().innerHTML = `
     ${header('端末に渡しました', 'アプリに戻ってください。')}
     <div class="card">
       <p class="meta">鍵 ${params.keys} 個を、この端末の公開鍵で包みました。2 分以内にアプリが取りに来ます。</p>
       <button class="primary" id="device-open">アプリに戻る</button>
       <p class="meta">ボタンでアプリが開かない場合は、画面を閉じてアプリに戻ってください。</p>
+      <p class="meta">Linux デスクトップなどアプリに戻れない場合は、この戻りコードをアプリへ貼り付けてください。</p>
+      <p class="meta"><code id="device-return-code">${escapeHtml(returnCode)}</code></p>
+      <button id="device-copy" type="button">戻りコードをコピー</button>
+      <p class="meta" id="device-copy-msg" role="status"></p>
     </div>`;
   // 非同期に location を書き換えると Chrome は外部スキームを無言でブロックする。
   // ユーザーの操作として開く。
   root().querySelector<HTMLButtonElement>('#device-open')!.addEventListener('click', () => {
     window.location.href = params.url;
+  });
+  root().querySelector<HTMLButtonElement>('#device-copy')!.addEventListener('click', () => {
+    const msg = root().querySelector<HTMLElement>('#device-copy-msg');
+    const done = (text: string) => {
+      if (msg) msg.textContent = text;
+    };
+    if (!navigator.clipboard) {
+      done('コピーできませんでした。選択してコピーしてください。');
+      return;
+    }
+    navigator.clipboard.writeText(returnCode).then(
+      () => done('コピーしました'),
+      () => done('コピーできませんでした。選択してコピーしてください。'),
+    );
   });
 }
 

@@ -31,4 +31,6 @@
 /android/.gradle/
 /android/build/
 /android/app/build/
+/android/shared/build/
+/android/desktop/build/
 /android/local.properties
