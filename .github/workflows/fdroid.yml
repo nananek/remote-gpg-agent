@@ -1,0 +1,470 @@
+name: fdroid
+
+# Android 版の署名済み APK をビルドし、gh-pages の fdroid/ に F-Droid リポジトリを publish する。
+# タグ v* では build.gradle.kts の versionName / versionCode とタグが一致することを確かめる。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gh-pages-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version_name: ${{ steps.version.outputs.version_name }}
+      version_code: ${{ steps.version.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Add Android SDK build-tools to PATH
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          if [ -z "$build_tools" ]; then
+            echo "Android SDK build-tools not found under $sdk" >&2
+            exit 1
+          fi
+          test -x "$build_tools/apksigner"
+          test -x "$build_tools/aapt"
+          echo "$build_tools" >> "$GITHUB_PATH"
+
+      - name: Resolve expected version
+        id: version
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import sys
+
+          gradle = pathlib.Path("android/app/build.gradle.kts").read_text(encoding="utf-8")
+          name_match = re.search(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', gradle, re.M)
+          code_match = re.search(r'^\s*versionCode\s*=\s*([0-9]+)\s*$', gradle, re.M)
+          if not name_match or not code_match:
+              sys.exit("versionName or versionCode not found in android/app/build.gradle.kts")
+          version_name = name_match.group(1)
+          version_code = code_match.group(1)
+          if not re.fullmatch(r"[0-9][A-Za-z0-9.+~-]*", version_name):
+              sys.exit(f"invalid versionName: {version_name!r}")
+          if os.environ.get("GITHUB_REF_TYPE") == "tag":
+              tag = os.environ["GITHUB_REF_NAME"]
+              if not tag.startswith("v"):
+                  sys.exit(f"unexpected tag format: {tag!r}")
+              if tag[1:] != version_name:
+                  sys.exit(
+                      f"tag {tag!r} does not match versionName {version_name!r} "
+                      "in android/app/build.gradle.kts"
+                  )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fp:
+              fp.write(f"version_name={version_name}\n")
+              fp.write(f"version_code={version_code}\n")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fp:
+              fp.write(f"VERSION_NAME={version_name}\n")
+              fp.write(f"VERSION_CODE={version_code}\n")
+          PY
+
+      - name: Restore release signing configuration
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          ANDROID_KEYSTORE_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import base64
+          import os
+          import pathlib
+          import sys
+
+          outdir = pathlib.Path(sys.argv[1])
+          b64 = os.environ.get("ANDROID_KEYSTORE_BASE64", "")
+          store_password = os.environ.get("ANDROID_KEYSTORE_PASSWORD", "")
+          key_alias = os.environ.get("ANDROID_KEYSTORE_ALIAS", "")
+          key_password = os.environ.get("ANDROID_KEYSTORE_KEY_PASSWORD", "")
+          if not (b64 and store_password and key_alias and key_password):
+              sys.exit("required Android signing secret is missing")
+          raw = base64.b64decode(b64)
+          if not raw:
+              sys.exit("decoded Android keystore is empty")
+          ks_name = "android-release.jks" if raw[:4] == b"\xfe\xed\xfe\xed" else "android-release.p12"
+          ks_path = outdir / ks_name
+          ks_path.write_bytes(raw)
+          ks_path.chmod(0o600)
+
+          def escape_property(value):
+              out = []
+              for ch in value:
+                  if ch == "\\":
+                      out.append("\\\\")
+                  elif ch == "\n":
+                      out.append("\\n")
+                  elif ch == "\r":
+                      out.append("\\r")
+                  elif ch == "\t":
+                      out.append("\\t")
+                  elif ch == "\f":
+                      out.append("\\f")
+                  else:
+                      out.append(ch)
+              escaped = "".join(out)
+              if escaped.startswith(" "):
+                  escaped = "\\" + escaped
+              return escaped
+
+          props_path = outdir / "android-keystore.properties"
+          lines = [
+              f"storeFile={escape_property(str(ks_path))}",
+              f"storePassword={escape_property(store_password)}",
+              f"keyAlias={escape_property(key_alias)}",
+              f"keyPassword={escape_property(key_password)}",
+          ]
+          props_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          props_path.chmod(0o600)
+          PY
+          echo "RGA_KEYSTORE_PROPERTIES=$RUNNER_TEMP/android-keystore.properties" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Verify APK signature and version
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk" ]; then
+            echo "release APK not found: $apk" >&2
+            exit 1
+          fi
+          apksigner verify --verbose --print-certs "$apk"
+          python3 - "$apk" <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          apk = sys.argv[1]
+          out = subprocess.check_output(["aapt", "dump", "badging", apk], text=True)
+          match = re.search(
+              r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'",
+              out,
+              re.M,
+          )
+          if not match:
+              sys.exit("could not parse package info from aapt output")
+          package, version_code, version_name = match.groups()
+          if package != "work.chromoly.rga":
+              sys.exit(f"unexpected package name: {package}")
+          if version_code != os.environ["VERSION_CODE"]:
+              sys.exit(
+                  f"APK versionCode {version_code} does not match expected {os.environ['VERSION_CODE']}"
+              )
+          if version_name != os.environ["VERSION_NAME"]:
+              sys.exit(
+                  f"APK versionName {version_name} does not match expected {os.environ['VERSION_NAME']}"
+              )
+          PY
+
+      - name: Stage APK
+        run: |
+          set -euo pipefail
+          rm -rf -- stage-fdroid
+          mkdir -p stage-fdroid
+          cp android/app/build/outputs/apk/release/app-release.apk \
+            "stage-fdroid/work.chromoly.rga_${VERSION_CODE}.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fdroid-apk
+          path: stage-fdroid
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: src
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          path: pages
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install fdroidserver
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/fdroid-venv"
+          "$RUNNER_TEMP/fdroid-venv/bin/pip" install --disable-pip-version-check --no-cache-dir fdroidserver
+          echo "$RUNNER_TEMP/fdroid-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Add Android SDK build-tools to PATH
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          if [ -z "$build_tools" ]; then
+            echo "Android SDK build-tools not found under $sdk" >&2
+            exit 1
+          fi
+          test -x "$build_tools/apksigner"
+          test -x "$build_tools/aapt"
+          echo "$build_tools" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: fdroid-apk
+          path: stage-fdroid
+
+      - name: Prepare fdroid workdir
+        env:
+          FDROID_KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
+          FDROID_KEYSTORE_PASSWORD: ${{ secrets.FDROID_KEYSTORE_PASSWORD }}
+          FDROID_KEYSTORE_ALIAS: ${{ secrets.FDROID_KEYSTORE_ALIAS }}
+          FDROID_KEYSTORE_KEY_PASSWORD: ${{ secrets.FDROID_KEYSTORE_KEY_PASSWORD }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fdroid-work"
+          rm -rf -- "$work"
+          mkdir -p "$work/repo" "$work/metadata"
+
+          expected="work.chromoly.rga_${VERSION_CODE}.apk"
+          python3 - stage-fdroid "$expected" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          stage = pathlib.Path(sys.argv[1])
+          expected = sys.argv[2]
+          if not re.fullmatch(r"work\.chromoly\.rga_[0-9]+\.apk", expected):
+              sys.exit(f"invalid expected APK name: {expected!r}")
+          entries = sorted(p.name for p in stage.iterdir()) if stage.is_dir() else []
+          if entries != [expected]:
+              sys.exit(f"unexpected downloaded artifact entries: {entries!r}")
+          PY
+          apksigner verify "stage-fdroid/$expected"
+          cp "stage-fdroid/$expected" "$work/repo/$expected"
+
+          shopt -s nullglob
+          existing=("$GITHUB_WORKSPACE/pages/fdroid/repo"/*.apk)
+          if [ "${#existing[@]}" -eq 0 ]; then
+            echo "no existing APKs found in gh-pages fdroid/repo" >&2
+            exit 1
+          fi
+          for apk in "${existing[@]}"; do
+            cp "$apk" "$work/repo/$(basename "$apk")"
+          done
+          if [ -f "$GITHUB_WORKSPACE/pages/fdroid/repo/icons/icon.png" ]; then
+            cp "$GITHUB_WORKSPACE/pages/fdroid/repo/icons/icon.png" "$work/icon.png"
+          fi
+          cp "$GITHUB_WORKSPACE/src/android/fdroid-metadata.yml" "$work/metadata/work.chromoly.rga.yml"
+
+          python3 - "$work" <<'PY'
+          import base64
+          import json
+          import os
+          import pathlib
+          import sys
+
+          work = pathlib.Path(sys.argv[1])
+          b64 = os.environ.get("FDROID_KEYSTORE_BASE64", "")
+          store_password = os.environ.get("FDROID_KEYSTORE_PASSWORD", "")
+          key_alias = os.environ.get("FDROID_KEYSTORE_ALIAS", "")
+          key_password = os.environ.get("FDROID_KEYSTORE_KEY_PASSWORD", "")
+          if not (b64 and store_password and key_alias and key_password):
+              sys.exit("required F-Droid signing secret is missing")
+          raw = base64.b64decode(b64)
+          if not raw:
+              sys.exit("decoded F-Droid keystore is empty")
+          ks_name = "fdroid-keystore.jks" if raw[:4] == b"\xfe\xed\xfe\xed" else "fdroid-keystore.p12"
+          ks_path = work / ks_name
+          ks_path.write_bytes(raw)
+          ks_path.chmod(0o600)
+
+          sdk_path = next(
+              (
+                  value
+                  for value in (
+                      os.environ.get("ANDROID_HOME"),
+                      os.environ.get("ANDROID_SDK_ROOT"),
+                      "/usr/local/lib/android/sdk",
+                  )
+                  if value and pathlib.Path(value).is_dir()
+              ),
+              None,
+          )
+          if not sdk_path:
+              sys.exit("Android SDK not found")
+
+          config = {
+              "repo_url": "https://nananek.github.io/remote-gpg-agent/fdroid/repo",
+              "repo_name": "remote-gpg-agent",
+              "repo_description": "remote-gpg-agent の Android アプリ。鍵は端末内（パスキーで封印）にだけ存在する。",
+              "repo_keyalias": key_alias,
+              "keystore": str(ks_path),
+              "keystorepass": store_password,
+              "keypass": key_password,
+              "sdk_path": sdk_path,
+          }
+          lines = [f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in config.items()]
+          config_path = work / "config.yml"
+          config_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          config_path.chmod(0o600)
+          PY
+          echo "FDROID_WORK=$work" >> "$GITHUB_ENV"
+
+      - name: Generate F-Droid index
+        run: |
+          set -euo pipefail
+          cd "$FDROID_WORK"
+          command -v fdroid
+          command -v aapt
+          command -v apksigner
+          command -v keytool
+          fdroid update
+
+      - name: Update gh-pages files
+        env:
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          EXPECTED_FINGERPRINT: 39C87C927F60CA9560F0A73E0DA11628935BCCCEA246E380F216E2F226CD38BD
+        run: |
+          set -euo pipefail
+          python3 - "$FDROID_WORK" "$GITHUB_WORKSPACE/pages" "$VERSION_CODE" "$EXPECTED_FINGERPRINT" <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import re
+          import shutil
+          import sys
+
+          work = pathlib.Path(sys.argv[1])
+          pages = pathlib.Path(sys.argv[2])
+          version_code = int(sys.argv[3])
+          expected_fp = sys.argv[4].upper()
+          repo = work / "repo"
+
+          index_json = repo / "index-v1.json"
+          if not index_json.is_file():
+              sys.exit("fdroid update did not create index-v1.json")
+          data = json.loads(index_json.read_text(encoding="utf-8"))
+          if data.get("repo", {}).get("address") != "https://nananek.github.io/remote-gpg-agent/fdroid/repo":
+              sys.exit("generated index has unexpected repo address")
+          packages = data.get("packages", {}).get("work.chromoly.rga", [])
+          codes = [int(pkg["versionCode"]) for pkg in packages if "versionCode" in pkg]
+          if version_code not in codes:
+              sys.exit(f"generated index does not contain versionCode {version_code}: {codes}")
+
+          index_xml = repo / "index.xml"
+          if not index_xml.is_file():
+              sys.exit("fdroid update did not create index.xml")
+          match = re.search(r'pubkey="([0-9A-Fa-f]+)"', index_xml.read_text(encoding="utf-8"))
+          if not match:
+              sys.exit("index.xml has no repository public key")
+          fingerprint = hashlib.sha256(bytes.fromhex(match.group(1))).hexdigest().upper()
+          if fingerprint != expected_fp:
+              sys.exit(f"repository key fingerprint mismatch: {fingerprint} != {expected_fp}")
+
+          target_repo = pages / "fdroid" / "repo"
+          if target_repo.exists():
+              shutil.rmtree(target_repo)
+          target_repo.parent.mkdir(parents=True, exist_ok=True)
+          shutil.copytree(repo, target_repo)
+
+          index_html = pages / "index.html"
+          text = index_html.read_text(encoding="utf-8")
+          old_hex = "A7B1DB4BAD42F9BFE9CE32A06DCAD241CA4E2549E8B710EB11AE0E243B791341"
+          old_colon = "A7:B1:DB:4B:AD:42:F9:BF:E9:CE:32:A0:6D:CA:D2:41:CA:4E:25:49:E8:B7:10:EB:11:AE:0E:24:3B:79:13:41"
+          new_hex = expected_fp
+          new_colon = ":".join(new_hex[i : i + 2] for i in range(0, len(new_hex), 2))
+          text = text.replace(old_hex, new_hex).replace(old_colon, new_colon)
+          if old_hex in text.upper() or old_colon in text:
+              sys.exit("old repository fingerprint remains in index.html")
+          if new_hex not in text or new_colon not in text:
+              sys.exit("new repository fingerprint is missing from index.html")
+          index_html.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Commit fdroid index to gh-pages
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/pages"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "fdroid index is already up to date"
+            exit 0
+          fi
+          changed=$(git diff --cached --name-only)
+          outside=$(printf '%s\n' "$changed" | grep -Ev '^(fdroid/|index\.html$)' || true)
+          if [ -n "$outside" ]; then
+            echo "unexpected changes outside fdroid/ and index.html:" >&2
+            printf '%s\n' "$outside" >&2
+            exit 1
+          fi
+          git commit -m "fdroid: publish work.chromoly.rga ${VERSION_NAME} (${VERSION_CODE})"
+
+      - name: Push gh-pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/pages"
+          server="${GITHUB_SERVER_URL:-https://github.com}"
+          auth_url="${server%%://*}://x-access-token:${GH_TOKEN}@${server#*://}/${GITHUB_REPOSITORY}.git"
+          git remote set-url origin "$auth_url"
+
+          # dist や別の fdroid publish と競合しないよう、push 直前に最新の gh-pages へ rebase する。
+          for attempt in 1 2 3 4 5; do
+            if git fetch origin +refs/heads/gh-pages:refs/remotes/origin/gh-pages; then
+              if ! git rebase refs/remotes/origin/gh-pages; then
+                git rebase --abort || true
+                echo "rebase onto gh-pages failed" >&2
+                exit 1
+              fi
+              if git push origin HEAD:refs/heads/gh-pages; then
+                exit 0
+              fi
+            fi
+            echo "push attempt ${attempt} failed; retrying" >&2
+            sleep $((attempt * 5))
+          done
+          echo "failed to push gh-pages after retries" >&2
+          exit 1
