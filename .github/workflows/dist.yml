@@ -1,7 +1,7 @@
 name: dist
 
 # Linux デスクトップ版の .deb を gh-pages ブランチの dist/ に置く。
-# タグ v* ではタグ名から v を除いた版、手動実行では 0.1.0 を使う。
+# タグ v* ではタグ名から v を除いた版、手動実行では 0.4.0 を使う。
 on:
   push:
     tags: ["v*"]
@@ -42,7 +42,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             version="${GITHUB_REF_NAME#v}"
           else
-            version="0.1.0"
+            version="0.4.0"
           fi
           # Debian パッケージの版として使える文字だけを通し、経路や HTML への混入を防ぐ。
           if ! printf '%s\n' "$version" | grep -Eq '^[0-9][A-Za-z0-9.+~-]*$'; then

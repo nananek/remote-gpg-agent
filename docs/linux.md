@@ -164,7 +164,7 @@ push の直前に `gh-pages` の最新を取り込んで rebase するので、F
 - 更新情報: [https://nananek.github.io/remote-gpg-agent/dist/latest.json](https://nananek.github.io/remote-gpg-agent/dist/latest.json)
 
 パッケージは `https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_<版>-1_amd64.deb` に置く。
-版が 0.1.0 なら [remote-gpg-agent_0.1.0-1_amd64.deb](https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.1.0-1_amd64.deb) になる。
+版が 0.4.0 なら [remote-gpg-agent_0.4.0-1_amd64.deb](https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.4.0-1_amd64.deb) になる。
 
 配布物に GPG 署名は付けない。完全性は latest.json の sha256 と Pages の HTTPS で担保する。
 
@@ -172,10 +172,10 @@ push の直前に `gh-pages` の最新を取り込んで rebase するので、F
 
 ```json
 {
-  "version": "0.1.0",
-  "file": "remote-gpg-agent_0.1.0-1_amd64.deb",
+  "version": "0.4.0",
+  "file": "remote-gpg-agent_0.4.0-1_amd64.deb",
   "sha256": "<.deb の sha256>",
-  "url": "https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.1.0-1_amd64.deb"
+  "url": "https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.4.0-1_amd64.deb"
 }
 ```
 
@@ -195,13 +195,13 @@ sudo apt install ./remote-gpg-agent_<版>-1_amd64.deb
 1. main に版を上げたコミットを置き、`v<版>`（例: `v0.2.0`）のタグを push する。
 2. dist ワークフローがタグ名から先頭の `v` を除いた版を `VERSION_NAME` にし、
    `./gradlew :desktop:packageDeb -PrgaVersion="$VERSION_NAME"` で .deb を作る。
-   `-PrgaVersion` を指定しない既定値は 0.1.0 のまま。
+   `-PrgaVersion` を指定しない既定値は 0.4.0 のまま。
 3. ビルドした .deb と `latest.json` を作り、`gh-pages` ブランチをチェックアウトして
    `dist/` だけを最新の .deb と `latest.json` に置き換える。
 4. `gh-pages` の最新を取り込んで rebase してから、GITHUB_TOKEN で `gh-pages` へ push する。
    push が競合で失敗した場合は取り込み直して再試行する。
 
-`workflow_dispatch` で手動実行したときは版を 0.1.0 にする。
+`workflow_dispatch` で手動実行したときは版を 0.4.0 にする。
 
 ## 未確認のこと
 
