@@ -286,7 +286,11 @@ jobs:
             exit 1
           fi
           for apk in "${existing[@]}"; do
-            cp "$apk" "$work/repo/$(basename "$apk")"
+            name="$(basename "$apk")"
+            if [ "$name" = "$expected" ]; then
+              continue
+            fi
+            cp "$apk" "$work/repo/$name"
           done
           if [ -f "$GITHUB_WORKSPACE/pages/fdroid/repo/icons/icon.png" ]; then
             cp "$GITHUB_WORKSPACE/pages/fdroid/repo/icons/icon.png" "$work/icon.png"
@@ -359,11 +363,12 @@ jobs:
 
       - name: Update gh-pages files
         env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
           VERSION_CODE: ${{ needs.build.outputs.version_code }}
           EXPECTED_FINGERPRINT: 39C87C927F60CA9560F0A73E0DA11628935BCCCEA246E380F216E2F226CD38BD
         run: |
           set -euo pipefail
-          python3 - "$FDROID_WORK" "$GITHUB_WORKSPACE/pages" "$VERSION_CODE" "$EXPECTED_FINGERPRINT" <<'PY'
+          python3 - "$FDROID_WORK" "$GITHUB_WORKSPACE/pages" "$VERSION_NAME" "$VERSION_CODE" "$EXPECTED_FINGERPRINT" <<'PY'
           import hashlib
           import json
           import pathlib
@@ -373,8 +378,9 @@ jobs:
 
           work = pathlib.Path(sys.argv[1])
           pages = pathlib.Path(sys.argv[2])
-          version_code = int(sys.argv[3])
-          expected_fp = sys.argv[4].upper()
+          expected_version = sys.argv[3]
+          version_code = int(sys.argv[4])
+          expected_fp = sys.argv[5].upper()
           repo = work / "repo"
 
           index_json = repo / "index-v1.json"
@@ -385,8 +391,13 @@ jobs:
               sys.exit("generated index has unexpected repo address")
           packages = data.get("packages", {}).get("work.chromoly.rga", [])
           codes = [int(pkg["versionCode"]) for pkg in packages if "versionCode" in pkg]
-          if version_code not in codes:
+          matching = [pkg for pkg in packages if int(pkg.get("versionCode", -1)) == version_code]
+          if not matching:
               sys.exit(f"generated index does not contain versionCode {version_code}: {codes}")
+          if not any(pkg.get("versionName") == expected_version for pkg in matching):
+              sys.exit(
+                  f"generated index versionName for {version_code} does not match {expected_version!r}"
+              )
 
           index_xml = repo / "index.xml"
           if not index_xml.is_file():
@@ -410,8 +421,9 @@ jobs:
           old_colon = "A7:B1:DB:4B:AD:42:F9:BF:E9:CE:32:A0:6D:CA:D2:41:CA:4E:25:49:E8:B7:10:EB:11:AE:0E:24:3B:79:13:41"
           new_hex = expected_fp
           new_colon = ":".join(new_hex[i : i + 2] for i in range(0, len(new_hex), 2))
-          text = text.replace(old_hex, new_hex).replace(old_colon, new_colon)
-          if old_hex in text.upper() or old_colon in text:
+          text = re.sub(re.escape(old_hex), new_hex, text, flags=re.IGNORECASE)
+          text = re.sub(re.escape(old_colon), new_colon, text, flags=re.IGNORECASE)
+          if old_hex in text.upper() or old_colon in text.upper():
               sys.exit("old repository fingerprint remains in index.html")
           if new_hex not in text or new_colon not in text:
               sys.exit("new repository fingerprint is missing from index.html")
