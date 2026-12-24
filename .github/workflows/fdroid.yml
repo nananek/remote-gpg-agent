@@ -1,21 +1,19 @@
-name: fdroid
+name: release-pages
 
-# Android 版の署名済み APK をビルドし、gh-pages の fdroid/ に F-Droid リポジトリを publish する。
-# タグ v* では build.gradle.kts の versionName / versionCode とタグが一致することを確かめる。
+# Release 公開時に Android / Linux 版をビルドし、GitHub Pages Actions でまとめて公開する。
 on:
-  push:
-    tags: ["v*"]
-  workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 concurrency:
-  group: gh-pages-publish
+  group: pages-publish
   cancel-in-progress: false
 
 jobs:
-  build:
+  build_fdroid:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -200,22 +198,85 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  publish:
-    needs: build
+  build-dist:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot
+
+      - name: Resolve version
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9][A-Za-z0-9.+~-]*$'; then
+            echo "invalid package version: $version" >&2
+            exit 1
+          fi
+          echo "VERSION_NAME=$version" >> "$GITHUB_ENV"
+
+      - name: Build Debian package
+        working-directory: android
+        run: ./gradlew --no-daemon :desktop:packageDeb -PrgaVersion="$VERSION_NAME"
+
+      - name: Prepare dist files
+        run: |
+          set -euo pipefail
+          rm -rf -- stage-dist
+          mkdir -p stage-dist
+          deb_dir="android/desktop/build/compose/binaries/main/deb"
+          dist_file="remote-gpg-agent_${VERSION_NAME}-1_amd64.deb"
+          dist_path="${deb_dir}/${dist_file}"
+          if [ ! -f "$dist_path" ]; then
+            echo "expected package not found: $dist_path" >&2
+            ls -l "$deb_dir" >&2 || true
+            exit 1
+          fi
+          cp "$dist_path" "stage-dist/${dist_file}"
+          dist_sha256=$(sha256sum "stage-dist/${dist_file}" | cut -d' ' -f1)
+          dist_url="https://nananek.github.io/remote-gpg-agent/dist/${dist_file}"
+          cat > stage-dist/latest.json <<EOF
+          {
+            "version": "${VERSION_NAME}",
+            "file": "${dist_file}",
+            "sha256": "${dist_sha256}",
+            "url": "${dist_url}"
+          }
+          EOF
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-dist
+          path: stage-dist
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: [build_fdroid, build-dist]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     permissions:
-      contents: write
+      contents: read
+      pages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
           path: src
-          persist-credentials: false
-
-      - uses: actions/checkout@v7
-        with:
-          ref: gh-pages
-          path: pages
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-java@v6
@@ -248,14 +309,19 @@ jobs:
           name: fdroid-apk
           path: stage-fdroid
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-dist
+          path: stage-dist
+
       - name: Prepare fdroid workdir
         env:
           FDROID_KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
           FDROID_KEYSTORE_PASSWORD: ${{ secrets.FDROID_KEYSTORE_PASSWORD }}
           FDROID_KEYSTORE_ALIAS: ${{ secrets.FDROID_KEYSTORE_ALIAS }}
           FDROID_KEYSTORE_KEY_PASSWORD: ${{ secrets.FDROID_KEYSTORE_KEY_PASSWORD }}
-          VERSION_NAME: ${{ needs.build.outputs.version_name }}
-          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          VERSION_NAME: ${{ needs.build_fdroid.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build_fdroid.outputs.version_code }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/fdroid-work"
@@ -279,22 +345,39 @@ jobs:
           apksigner verify "stage-fdroid/$expected"
           cp "stage-fdroid/$expected" "$work/repo/$expected"
 
-          shopt -s nullglob
-          existing=("$GITHUB_WORKSPACE/pages/fdroid/repo"/*.apk)
-          if [ "${#existing[@]}" -eq 0 ]; then
-            echo "no existing APKs found in gh-pages fdroid/repo" >&2
-            exit 1
-          fi
-          for apk in "${existing[@]}"; do
-            name="$(basename "$apk")"
-            if [ "$name" = "$expected" ]; then
-              continue
-            fi
-            cp "$apk" "$work/repo/$name"
-          done
-          if [ -f "$GITHUB_WORKSPACE/pages/fdroid/repo/icons/icon.png" ]; then
-            cp "$GITHUB_WORKSPACE/pages/fdroid/repo/icons/icon.png" "$work/icon.png"
-          fi
+          python3 - "$work/repo" "$expected" <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import re
+          import urllib.request
+          import sys
+
+          repo = pathlib.Path(sys.argv[1])
+          current_apk = sys.argv[2]
+          index_url = "https://nananek.github.io/remote-gpg-agent/fdroid/repo/index-v1.json"
+          with urllib.request.urlopen(index_url, timeout=30) as response:
+              index = json.load(response)
+          packages = index.get("packages", {}).get("work.chromoly.rga", [])
+          if not packages:
+              sys.exit("published F-Droid index contains no work.chromoly.rga packages")
+          for package in packages:
+              name = package.get("apkName", "")
+              if name == current_apk:
+                  continue
+              if not re.fullmatch(r"work\.chromoly\.rga_[0-9]+\.apk", name):
+                  sys.exit(f"invalid APK name in published index: {name!r}")
+              expected_hash = package.get("hash", "")
+              if package.get("hashType") != "sha256" or not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
+                  sys.exit(f"invalid SHA-256 metadata for {name}")
+              url = "https://nananek.github.io/remote-gpg-agent/fdroid/repo/" + name
+              with urllib.request.urlopen(url, timeout=120) as response:
+                  contents = response.read()
+              if hashlib.sha256(contents).hexdigest() != expected_hash:
+                  sys.exit(f"published APK checksum mismatch: {name}")
+              (repo / name).write_bytes(contents)
+          PY
+          cp "$GITHUB_WORKSPACE/src/web/public/icons/icon-512.png" "$work/icon.png"
           cp "$GITHUB_WORKSPACE/src/android/fdroid-metadata.yml" "$work/metadata/work.chromoly.rga.yml"
 
           python3 - "$work" <<'PY'
@@ -361,14 +444,14 @@ jobs:
           command -v keytool
           fdroid update
 
-      - name: Update gh-pages files
+      - name: Assemble Pages artifact
         env:
-          VERSION_NAME: ${{ needs.build.outputs.version_name }}
-          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          VERSION_NAME: ${{ needs.build_fdroid.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build_fdroid.outputs.version_code }}
           EXPECTED_FINGERPRINT: 39C87C927F60CA9560F0A73E0DA11628935BCCCEA246E380F216E2F226CD38BD
         run: |
           set -euo pipefail
-          python3 - "$FDROID_WORK" "$GITHUB_WORKSPACE/pages" "$VERSION_NAME" "$VERSION_CODE" "$EXPECTED_FINGERPRINT" <<'PY'
+          python3 - "$FDROID_WORK" "$GITHUB_WORKSPACE/src" "$VERSION_NAME" "$VERSION_CODE" "$EXPECTED_FINGERPRINT" <<'PY'
           import hashlib
           import json
           import pathlib
@@ -377,7 +460,7 @@ jobs:
           import sys
 
           work = pathlib.Path(sys.argv[1])
-          pages = pathlib.Path(sys.argv[2])
+          source = pathlib.Path(sys.argv[2])
           expected_version = sys.argv[3]
           version_code = int(sys.argv[4])
           expected_fp = sys.argv[5].upper()
@@ -409,74 +492,50 @@ jobs:
           if fingerprint != expected_fp:
               sys.exit(f"repository key fingerprint mismatch: {fingerprint} != {expected_fp}")
 
-          target_repo = pages / "fdroid" / "repo"
-          if target_repo.exists():
-              shutil.rmtree(target_repo)
-          target_repo.parent.mkdir(parents=True, exist_ok=True)
-          shutil.copytree(repo, target_repo)
+          public = pathlib.Path("public")
+          shutil.rmtree(public, ignore_errors=True)
+          (public / "fdroid").mkdir(parents=True)
+          (public / "dist").mkdir()
 
-          index_html = pages / "index.html"
-          text = index_html.read_text(encoding="utf-8")
-          old_hex = "A7B1DB4BAD42F9BFE9CE32A06DCAD241CA4E2549E8B710EB11AE0E243B791341"
-          old_colon = "A7:B1:DB:4B:AD:42:F9:BF:E9:CE:32:A0:6D:CA:D2:41:CA:4E:25:49:E8:B7:10:EB:11:AE:0E:24:3B:79:13:41"
-          new_hex = expected_fp
-          new_colon = ":".join(new_hex[i : i + 2] for i in range(0, len(new_hex), 2))
-          text = re.sub(re.escape(old_hex), new_hex, text, flags=re.IGNORECASE)
-          text = re.sub(re.escape(old_colon), new_colon, text, flags=re.IGNORECASE)
-          if old_hex in text.upper() or old_colon in text.upper():
-              sys.exit("old repository fingerprint remains in index.html")
-          if new_hex not in text or new_colon not in text:
-              sys.exit("new repository fingerprint is missing from index.html")
-          index_html.write_text(text, encoding="utf-8")
+          page = (source / "docs/pages/index.html").read_text(encoding="utf-8")
+          fingerprint_colon = ":".join(expected_fp[i : i + 2] for i in range(0, len(expected_fp), 2))
+          page = page.replace("__FINGERPRINT_HEX__", expected_fp)
+          page = page.replace("__FINGERPRINT_COLON__", fingerprint_colon)
+          if "__FINGERPRINT_" in page:
+              sys.exit("unexpanded fingerprint placeholder in landing page")
+          (public / "index.html").write_text(page, encoding="utf-8")
+          shutil.copy2(source / "docs/fdroid-qr.png", public / "qr.png")
+          shutil.copytree(repo, public / "fdroid/repo")
+
+          dist = pathlib.Path("stage-dist")
+          entries = sorted(path.name for path in dist.iterdir())
+          latest = dist / "latest.json"
+          if not latest.is_file():
+              sys.exit("dist/latest.json is missing")
+          metadata = json.loads(latest.read_text(encoding="utf-8"))
+          version = metadata.get("version", "")
+          if not re.fullmatch(r"[0-9][A-Za-z0-9.+~-]*", version):
+              sys.exit(f"invalid version in dist/latest.json: {version!r}")
+          deb_name = f"remote-gpg-agent_{version}-1_amd64.deb"
+          if entries != sorted(["latest.json", deb_name]):
+              sys.exit(f"unexpected staged dist files: {entries!r}")
+          if metadata.get("file") != deb_name or metadata.get("url") != (
+              f"https://nananek.github.io/remote-gpg-agent/dist/{deb_name}"
+          ):
+              sys.exit("dist/latest.json contains unexpected package metadata")
+          if metadata.get("sha256") != hashlib.sha256((dist / deb_name).read_bytes()).hexdigest():
+              sys.exit("sha256 in dist/latest.json does not match the package")
+          shutil.copy2(latest, public / "dist/latest.json")
+          shutil.copy2(dist / deb_name, public / "dist" / deb_name)
+          (public / ".nojekyll").touch()
           PY
 
-      - name: Commit fdroid index to gh-pages
-        env:
-          VERSION_NAME: ${{ needs.build.outputs.version_name }}
-          VERSION_CODE: ${{ needs.build.outputs.version_code }}
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE/pages"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "fdroid index is already up to date"
-            exit 0
-          fi
-          changed=$(git diff --cached --name-only)
-          outside=$(printf '%s\n' "$changed" | grep -Ev '^(fdroid/|index\.html$)' || true)
-          if [ -n "$outside" ]; then
-            echo "unexpected changes outside fdroid/ and index.html:" >&2
-            printf '%s\n' "$outside" >&2
-            exit 1
-          fi
-          git commit -m "fdroid: publish work.chromoly.rga ${VERSION_NAME} (${VERSION_CODE})"
+      - uses: actions/configure-pages@v5
 
-      - name: Push gh-pages
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE/pages"
-          server="${GITHUB_SERVER_URL:-https://github.com}"
-          auth_url="${server%%://*}://x-access-token:${GH_TOKEN}@${server#*://}/${GITHUB_REPOSITORY}.git"
-          git remote set-url origin "$auth_url"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
 
-          # dist や別の fdroid publish と競合しないよう、push 直前に最新の gh-pages へ rebase する。
-          for attempt in 1 2 3 4 5; do
-            if git fetch origin +refs/heads/gh-pages:refs/remotes/origin/gh-pages; then
-              if ! git rebase refs/remotes/origin/gh-pages; then
-                git rebase --abort || true
-                echo "rebase onto gh-pages failed" >&2
-                exit 1
-              fi
-              if git push origin HEAD:refs/heads/gh-pages; then
-                exit 0
-              fi
-            fi
-            echo "push attempt ${attempt} failed; retrying" >&2
-            sleep $((attempt * 5))
-          done
-          echo "failed to push gh-pages after retries" >&2
-          exit 1
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

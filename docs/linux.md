@@ -148,17 +148,12 @@ Web（web/）は Vitest 60件 passed（9ファイル）で、`npm run build` 後
 
 ## 配布
 
-Linux デスクトップ版の .deb は GitHub Pages で配る。GitHub Pages の公開元は
-`gh-pages` ブランチで、Android 版の F-Droid リポジトリ（`fdroid/`）と同じ木の中に
-Linux 版の配布物（`dist/`）を置く。`index.html`、`qr.png`、`fdroid/`、
-`.nojekyll` は F-Droid 側のファイルなので、dist ワークフローからは触らない。
+Linux デスクトップ版の .deb は GitHub Actions から GitHub Pages へ配る。Android 版の
+F-Droid リポジトリ（`fdroid/`）と同じ Pages artifact に Linux 版の配布物（`dist/`）を含める。
 
-配布の定義は `.github/workflows/dist.yml` にあり、タグ `v*` の push と
-`workflow_dispatch` で起動する。ビルドした .deb と `latest.json` だけを
-`gh-pages` ブランチの `dist/` に置き、古い .deb は `dist/` の中だけで消す。
-そのため `dist/` に残るのは最新の .deb と `latest.json` の2ファイルだけになる。
-push の直前に `gh-pages` の最新を取り込んで rebase するので、F-Droid 側の
-更新と競合しない。`dist/` 以外の変更が混じった場合は push せずに失敗させる。
+配布の定義は `.github/workflows/fdroid.yml`（ワークフロー名 `release-pages`）にあり、
+GitHub Release の公開時に Android と Linux の両版をビルドしてまとめてデプロイする。
+`dist/` には最新の .deb と `latest.json` だけを含める。
 
 - 配布 URL: [https://nananek.github.io/remote-gpg-agent/dist/](https://nananek.github.io/remote-gpg-agent/dist/)
 - 更新情報: [https://nananek.github.io/remote-gpg-agent/dist/latest.json](https://nananek.github.io/remote-gpg-agent/dist/latest.json)
@@ -190,18 +185,13 @@ cat latest.json
 sudo apt install ./remote-gpg-agent_<版>-1_amd64.deb
 ```
 
-### タグを打つと配布される流れ
+### Release 公開後の配布
 
-1. main に版を上げたコミットを置き、`v<版>`（例: `v0.2.0`）のタグを push する。
-2. dist ワークフローがタグ名から先頭の `v` を除いた版を `VERSION_NAME` にし、
-   `./gradlew :desktop:packageDeb -PrgaVersion="$VERSION_NAME"` で .deb を作る。
-   `-PrgaVersion` を指定しない既定値は 0.4.0 のまま。
-3. ビルドした .deb と `latest.json` を作り、`gh-pages` ブランチをチェックアウトして
-   `dist/` だけを最新の .deb と `latest.json` に置き換える。
-4. `gh-pages` の最新を取り込んで rebase してから、GITHUB_TOKEN で `gh-pages` へ push する。
-   push が競合で失敗した場合は取り込み直して再試行する。
-
-`workflow_dispatch` で手動実行したときは版を 0.4.0 にする。
+GitHub Release を公開すると `release-pages` workflow が起動し、タグの版数で
+Android APK と Linux `.deb` をビルドする。F-Droid 索引とランディングページを含む
+全配布物をひとつの Pages artifact としてデプロイする。`gh-pages` ブランチは参照も更新も
+しないため、GitHub Pages の Source を GitHub Actions に切り替えてデプロイが成功した後は
+ブランチを削除できる。
 
 ## 未確認のこと
 
@@ -210,9 +200,7 @@ sudo apt install ./remote-gpg-agent_<版>-1_amd64.deb
   操作、xdg-open で既定ブラウザが開くこと、クリップボードへの公開鍵コピー、OS の
   login keyring がロックされているときの画面表示は未確認。
   ロック中の Secret Service 取得が例外を伝播すること自体は上のゲートで確認した。
-- GitHub Actions 上でのタグ push によるビルドと `gh-pages` への push、GitHub Pages への
-  反映。ローカルでは packageDeb、`latest.json` の sha256、`gh-pages` の木への
-  `dist/` 追加までの確認にとどめている。
+- GitHub Actions 上での GitHub Release 起点のビルドと Pages artifact のデプロイ。
 - Android アプリの assembleDebug の完走。検証環境から dl.google.com への
   TLS ハンドシェイクが切断され、既存依存の解決で止まったため未確認。
   :app の Kotlin コンパイルへ到達することと、その過程で見つけた
