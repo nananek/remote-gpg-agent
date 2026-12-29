@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -22,6 +23,31 @@ func TestEnvelopeProofMessage(t *testing.T) {
 	want := "rga-envelope:v1\ncred-new\n89ABCDEF01234567\nsalt\niv\nct"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestTokenKeyProofMessage(t *testing.T) {
+	got := string(TokenKeyProofMessage("chal-1", "bm9uY2U=", testFpr, "89ABCDEF01234567"))
+	want := "rga-token-key:v1\nchal-1\nbm9uY2U=\n" + testFpr + "\n89ABCDEF01234567"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestKeyMetaSignerOmittedForVault(t *testing.T) {
+	b, err := json.Marshal(KeyMeta{KeyID: "K", Fingerprint: testFpr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"keyId":"K","fingerprint":"`+testFpr+`","label":""}` {
+		t.Fatalf("got %s", b)
+	}
+	b, err = json.Marshal(KeyMeta{KeyID: "K", Fingerprint: testFpr, Signer: SignerToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"signer":"token"`) {
+		t.Fatalf("got %s", b)
 	}
 }
 

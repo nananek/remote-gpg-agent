@@ -42,6 +42,43 @@ func UpsertKey(_ context.Context, s *Store, k protocol.KeyMeta, env protocol.Env
 	})
 }
 
+// ErrVaultKeyExists は token 鍵を既存の vault 鍵と衝突する fingerprint で登録しようとしたときのエラー。
+var ErrVaultKeyExists = errors.New("key already exists as a vault key")
+
+// UpsertTokenKey は token 鍵（envelope を持たない）を登録する。
+// 既存の vault 鍵は上書きせず、既存の token 鍵は label と公開鍵を更新する。
+// envelope には触れない。
+func UpsertTokenKey(_ context.Context, s *Store, k protocol.KeyMeta) error {
+	if protocol.KeyIDFromFingerprint(k.Fingerprint) != k.KeyID {
+		return errors.New("keyId does not match fingerprint")
+	}
+	k.Signer = protocol.SignerToken
+	return s.Update(func(tx *bolt.Tx) error {
+		kb := tx.Bucket(bKeys)
+		var existing protocol.KeyMeta
+		switch err := getJSON(kb, []byte(k.KeyID), &existing); {
+		case errors.Is(err, ErrNotFound):
+			if err := putJSON(kb, []byte(k.KeyID), k); err != nil {
+				return err
+			}
+			return tx.Bucket(bFpr).Put([]byte(k.Fingerprint), []byte(k.KeyID))
+		case err != nil:
+			return err
+		case existing.Signer != protocol.SignerToken:
+			return ErrVaultKeyExists
+		case existing.Fingerprint != k.Fingerprint:
+			return fmt.Errorf("fingerprint for %s does not match the stored one", k.KeyID)
+		}
+		existing.Label = k.Label
+		existing.PublicKeyArmored = k.PublicKeyArmored
+		existing.Signer = protocol.SignerToken
+		if err := putJSON(kb, []byte(k.KeyID), existing); err != nil {
+			return err
+		}
+		return tx.Bucket(bFpr).Put([]byte(k.Fingerprint), []byte(k.KeyID))
+	})
+}
+
 func AttachEnvelope(_ context.Context, s *Store, env protocol.Envelope) error {
 	return s.Update(func(tx *bolt.Tx) error {
 		return putJSON(tx.Bucket(bEnvs), envelopeKey(env.CredentialID, env.KeyID), env)
