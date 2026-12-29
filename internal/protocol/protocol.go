@@ -88,11 +88,35 @@ type SignResult struct {
 	DeniedReason string `json:"deniedReason,omitempty"`
 }
 
+// SignerToken は鍵が OpenKeychain + セキュリティキー（token 鍵）であることを示す。
+// 従来の vault 鍵は空のまま（"vault" は書かない）。
+const SignerToken = "token"
+
 type KeyMeta struct {
 	KeyID            string `json:"keyId"`
 	Fingerprint      string `json:"fingerprint"`
 	Label            string `json:"label"`
 	PublicKeyArmored string `json:"publicKeyArmored,omitempty"`
+	Signer           string `json:"signer,omitempty"`
+}
+
+type TokenKeyChallengeResponse struct {
+	ChallengeID string `json:"challengeId"`
+	NonceB64    string `json:"nonceB64"`
+	ExpiresAt   string `json:"expiresAt"`
+}
+
+type TokenKeyRegisterRequest struct {
+	ChallengeID      string `json:"challengeId"`
+	Label            string `json:"label"`
+	PublicKeyArmored string `json:"publicKeyArmored"`
+	ProofArmored     string `json:"proofArmored"`
+}
+
+type TokenKeyRegisterResponse struct {
+	KeyID       string `json:"keyId"`
+	Fingerprint string `json:"fingerprint"`
+	Signer      string `json:"signer"`
 }
 
 type Envelope struct {
@@ -179,5 +203,17 @@ const EnvelopeProofV1 = "rga-envelope:v1"
 func EnvelopeProofMessage(credentialID, keyID, hkdfSaltB64, ivB64, ciphertextB64 string) []byte {
 	return []byte(strings.Join([]string{
 		EnvelopeProofV1, credentialID, keyID, hkdfSaltB64, ivB64, ciphertextB64,
+	}, "\n"))
+}
+
+// TokenKeyProofV1 は token 鍵の所持証明のドメイン分離ラベル。
+const TokenKeyProofV1 = "rga-token-key:v1"
+
+// TokenKeyProofMessage は token 鍵登録時の所持証明で署名する正規化メッセージ。
+// challenge と公開鍵の fingerprint/keyID を束ね、別チャレンジ・別鍵への
+// 差し替えを防ぐ。末尾改行は付けない。
+func TokenKeyProofMessage(challengeID, nonceB64, fingerprint, keyID string) []byte {
+	return []byte(strings.Join([]string{
+		TokenKeyProofV1, challengeID, nonceB64, fingerprint, keyID,
 	}, "\n"))
 }

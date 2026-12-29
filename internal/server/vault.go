@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/nananek/remote-gpg-agent/internal/pgpverify"
 	"github.com/nananek/remote-gpg-agent/internal/protocol"
@@ -77,6 +78,14 @@ func (s *Server) handleSealKey(w http.ResponseWriter, r *http.Request) {
 	keyID := protocol.KeyIDFromFingerprint(in.Fingerprint)
 	if keyID == "" {
 		writeError(w, http.StatusBadRequest, "fingerprint must be 40 hex chars")
+		return
+	}
+	// token 鍵はカード内に秘密鍵があり envelope を作れない。vault 鍵として
+	// 上書き・envelope 追加を許すと鍵の種類が壊れるので拒否する。
+	if existing, err := store.GetKeyByFingerprint(r.Context(), s.db,
+		strings.ToUpper(strings.TrimSpace(in.Fingerprint))); err == nil &&
+		existing.Signer == protocol.SignerToken {
+		writeError(w, http.StatusConflict, "key already exists as a token key")
 		return
 	}
 	if in.PublicKeyArmored == "" || in.CiphertextB64 == "" || in.HKDFSaltB64 == "" || in.IVB64 == "" {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nananek/remote-gpg-agent/internal/pgpverify"
 	"github.com/nananek/remote-gpg-agent/internal/protocol"
 	"github.com/nananek/remote-gpg-agent/internal/store"
 )
@@ -123,6 +124,44 @@ func (s *Server) handleSign(w http.ResponseWriter, r *http.Request) {
 	}
 	if !p.canSign(row.KeyFingerprint) {
 		writeError(w, http.StatusNotFound, "unknown request")
+		return
+	}
+	key, keyErr := store.GetKeyByFingerprint(r.Context(), s.db,
+		strings.ToUpper(strings.TrimSpace(row.KeyFingerprint)))
+	if keyErr == nil && key.Signer == protocol.SignerToken {
+		if row.Mode != protocol.SignModeData {
+			writeError(w, http.StatusConflict, "token keys require data mode")
+			return
+		}
+		if body.SignatureB64 != "" {
+			writeError(w, http.StatusBadRequest, "signatureB64 is not used for token keys")
+			return
+		}
+		if len(body.SignatureArmored) < 64 || len(body.SignatureArmored) > 200_000 {
+			writeError(w, http.StatusBadRequest, "signatureArmored has an implausible length")
+			return
+		}
+		data, err := base64.StdEncoding.DecodeString(row.DataB64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "request data is invalid")
+			return
+		}
+		if err := pgpverify.ArmoredDetached(key.PublicKeyArmored, key.Fingerprint,
+			data, body.SignatureArmored); err != nil {
+			writeError(w, http.StatusBadRequest, "signature does not verify")
+			return
+		}
+		ok, err := store.CompleteRequest(r.Context(), s.db, id, body.SignatureArmored, "")
+		if err != nil {
+			writeError(w, http.StatusNotFound, "unknown request")
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusConflict, "request is not pending")
+			return
+		}
+		go s.notifyFCMCancel(row)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
 	switch row.Mode {

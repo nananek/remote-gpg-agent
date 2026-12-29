@@ -25,6 +25,25 @@ func PutDevice(_ context.Context, s *Store, d Device) error {
 	})
 }
 
+// AddDeviceKeyID は端末が承認できる鍵に keyID を重複なく追加する。
+// 読み出しと書き戻しを 1 トランザクションで行う。device 不在は ErrNotFound。
+func AddDeviceKeyID(_ context.Context, s *Store, deviceID, keyID string) error {
+	return s.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bDev)
+		var d Device
+		if err := getJSON(b, []byte(deviceID), &d); err != nil {
+			return err
+		}
+		for _, id := range d.KeyIDs {
+			if id == keyID {
+				return nil
+			}
+		}
+		d.KeyIDs = append(d.KeyIDs, keyID)
+		return putJSON(b, []byte(d.DeviceID), d)
+	})
+}
+
 func GetDevice(_ context.Context, s *Store, id string) (Device, error) {
 	var d Device
 	err := s.View(func(tx *bolt.Tx) error {
