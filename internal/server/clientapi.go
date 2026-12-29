@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/nananek/remote-gpg-agent/internal/protocol"
@@ -72,6 +73,17 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = protocol.SignModeData
 	}
+	key, keyErr := store.GetKeyByFingerprint(r.Context(), s.db,
+		strings.ToUpper(strings.TrimSpace(in.KeyFingerprint)))
+	isToken := keyErr == nil && key.Signer == protocol.SignerToken
+	if isToken {
+		if mode == protocol.SignModeDigest {
+			writeError(w, http.StatusBadRequest, "token keys require data mode")
+			return
+		}
+		// token 鍵はデータ全体の OpenPGP 署名だけを受け付ける。
+		in.DigestB64, in.SigMetaB64 = "", ""
+	}
 	switch mode {
 	case protocol.SignModeData:
 		if in.DataB64 == "" {
@@ -109,9 +121,14 @@ func (s *Server) handleCreateRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	go s.notifyPush(row)
-	go s.notifyDiscord(row)
-	go s.notifyFCM(row)
+	if isToken {
+		// token 鍵は PWA（envelope）から見えないので Web Push / Discord は送らない。
+		go s.notifyFCM(row)
+	} else {
+		go s.notifyPush(row)
+		go s.notifyDiscord(row)
+		go s.notifyFCM(row)
+	}
 	writeJSON(w, http.StatusCreated, protocol.CreateSignRequestResponse{
 		ID: row.ID, ExpiresAt: row.ExpiresAt, Mode: row.Mode,
 	})

@@ -29,6 +29,7 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("POST /api/v1/push/test", s.handleTestNotification)
 	s.registerAuthRoutes(mux)
 	s.registerVaultRoutes(mux)
+	s.registerTokenKeyRoutes(mux)
 	s.registerPwaRequestRoutes(mux)
 	s.registerPairingRoutes(mux)
 
