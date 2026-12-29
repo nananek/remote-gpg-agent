@@ -40,8 +40,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb)
             packageName = "remote-gpg-agent"
-            // 既定値は 0.4.0 とし、配布ワークフローから -PrgaVersion=<版> で上書きする。
-            packageVersion = providers.gradleProperty("rgaVersion").orElse("0.4.0").get()
+            // 既定値は 0.5.0 とし、配布ワークフローから -PrgaVersion=<版> で上書きする。
+            packageVersion = providers.gradleProperty("rgaVersion").orElse("0.5.0").get()
         }
     }
 }

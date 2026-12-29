@@ -159,7 +159,7 @@ GitHub Release の公開時に Android と Linux の両版をビルドしてま�
 - 更新情報: [https://nananek.github.io/remote-gpg-agent/dist/latest.json](https://nananek.github.io/remote-gpg-agent/dist/latest.json)
 
 パッケージは `https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_<版>-1_amd64.deb` に置く。
-版が 0.4.0 なら [remote-gpg-agent_0.4.0-1_amd64.deb](https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.4.0-1_amd64.deb) になる。
+版が 0.5.0 なら [remote-gpg-agent_0.5.0-1_amd64.deb](https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.5.0-1_amd64.deb) になる。
 
 配布物に GPG 署名は付けない。完全性は latest.json の sha256 と Pages の HTTPS で担保する。
 
@@ -167,10 +167,10 @@ GitHub Release の公開時に Android と Linux の両版をビルドしてま�
 
 ```json
 {
-  "version": "0.4.0",
-  "file": "remote-gpg-agent_0.4.0-1_amd64.deb",
+  "version": "0.5.0",
+  "file": "remote-gpg-agent_0.5.0-1_amd64.deb",
   "sha256": "<.deb の sha256>",
-  "url": "https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.4.0-1_amd64.deb"
+  "url": "https://nananek.github.io/remote-gpg-agent/dist/remote-gpg-agent_0.5.0-1_amd64.deb"
 }
 ```
 
