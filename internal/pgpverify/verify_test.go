@@ -8,11 +8,17 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 )
 
 func makeKey(t *testing.T) (privArmored, pubArmored, fpr string) {
 	t.Helper()
-	ent, err := openpgp.NewEntity("Test User", "", "test@example.com", nil)
+	return makeKeyWithConfig(t, nil)
+}
+
+func makeKeyWithConfig(t *testing.T, cfg *packet.Config) (privArmored, pubArmored, fpr string) {
+	t.Helper()
+	ent, err := openpgp.NewEntity("Test User", "", "test@example.com", cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,5 +92,21 @@ func TestArmoredDetachedRejectsWrongFingerprint(t *testing.T) {
 func TestArmoredDetachedRejectsGarbageKey(t *testing.T) {
 	if err := ArmoredDetached("not a key", strings.Repeat("A", 40), []byte("x"), "sig"); err == nil {
 		t.Fatal("garbage key must fail")
+	}
+}
+
+func TestArmoredDetachedNonEd25519Key(t *testing.T) {
+	priv, pub, fpr := makeKeyWithConfig(t, &packet.Config{
+		Algorithm: packet.PubKeyAlgoECDSA,
+		Curve:     packet.CurveNistP256,
+	})
+	data := []byte("token signer payload")
+	sig := sign(t, priv, data)
+
+	if err := ArmoredDetached(pub, fpr, data, sig); err != nil {
+		t.Fatalf("verify ECDSA P-256: %v", err)
+	}
+	if err := ArmoredDetached(pub, fpr, []byte("tampered"), sig); err == nil {
+		t.Fatal("tampered payload with ECDSA key must fail")
 	}
 }
