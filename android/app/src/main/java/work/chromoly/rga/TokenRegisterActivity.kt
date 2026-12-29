@@ -7,7 +7,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.openintents.openpgp.util.OpenPgpApi
 import work.chromoly.rga.crypto.keyIdToLong
+import work.chromoly.rga.crypto.parseArmoredSignature
 import work.chromoly.rga.crypto.parsePublicKey
+import work.chromoly.rga.crypto.rearmorPublicKey
 import work.chromoly.rga.crypto.tokenKeyProofMessage
 import work.chromoly.rga.data.Api
 import work.chromoly.rga.data.StoredTokenKey
@@ -68,11 +70,13 @@ class TokenRegisterActivity : OpenPgpActivity() {
                 throw IllegalStateException("OpenKeychain から公開鍵を取得できませんでした")
             }
 
-            // c) 1 鍵リング・署名可能なサブキー・masterKeyId 一致を検証
+            // c) 1 鍵リング・署名可能なサブキー・masterKeyId 一致を検証し、
+            //    サーバへは検証済みの公開鍵リングだけを再 armor 化した 1 ブロックを送る。
             val parsed = parsePublicKey(publicKeyArmored)
             if (keyIdToLong(parsed.keyId) != masterKeyId) {
                 throw IllegalStateException("選択した鍵と取得した公開鍵が一致しません")
             }
+            val canonicalPublicKeyArmored = rearmorPublicKey(publicKeyArmored)
             val label = parsed.primaryUserId.ifEmpty { parsed.fingerprint.takeLast(16) }
 
             // d) チャレンジ取得 → 正規化メッセージへ detached 署名 → 登録
@@ -100,14 +104,16 @@ class TokenRegisterActivity : OpenPgpActivity() {
             val signature = sign.intent.getByteArrayExtra(OpenPgpApi.RESULT_DETACHED_SIGNATURE)
                 ?: throw IllegalStateException("OpenKeychain から署名を取得できませんでした")
             val proofArmored = String(signature, Charsets.UTF_8)
-            if (!proofArmored.contains("BEGIN PGP SIGNATURE")) {
-                throw IllegalStateException("署名が ASCII armored ではありません")
+            try {
+                parseArmoredSignature(proofArmored)
+            } catch (e: IllegalArgumentException) {
+                throw IllegalStateException("OpenKeychain の署名が不正です: ${e.message}")
             }
 
             val info = api.registerTokenKey(
                 challengeId = challenge.challengeId,
                 label = label,
-                publicKeyArmored = publicKeyArmored,
+                publicKeyArmored = canonicalPublicKeyArmored,
                 proofArmored = proofArmored,
             )
             val returnedFpr = info.fingerprint.ifEmpty { parsed.fingerprint }.uppercase(Locale.ROOT)

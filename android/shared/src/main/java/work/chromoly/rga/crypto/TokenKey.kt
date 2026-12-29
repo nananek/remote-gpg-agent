@@ -1,13 +1,17 @@
 package work.chromoly.rga.crypto
 
+import org.bouncycastle.bcpg.ArmoredOutputStream
 import org.bouncycastle.openpgp.PGPKeyFlags
 import org.bouncycastle.openpgp.PGPObjectFactory
 import org.bouncycastle.openpgp.PGPPublicKey
 import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.bouncycastle.openpgp.PGPPublicKeyRingCollection
+import org.bouncycastle.openpgp.PGPSecretKeyRing
+import org.bouncycastle.openpgp.PGPSecretKeyRingCollection
 import org.bouncycastle.openpgp.PGPSignature
 import org.bouncycastle.openpgp.PGPUtil
 import org.bouncycastle.openpgp.operator.jcajce.JcaKeyFingerprintCalculator
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 
 /**
@@ -23,6 +27,8 @@ data class ParsedPublicKey(
 private const val TOKEN_KEY_PROOF_V1 = "rga-token-key:v1"
 private val HEX40 = Regex("[0-9A-F]{40}")
 private val HEX16 = Regex("[0-9A-F]{16}")
+private val ARMOR_BEGIN = Regex("-----BEGIN PGP ([A-Z0-9 ]+)-----")
+private val ARMOR_END = Regex("-----END PGP ([A-Z0-9 ]+)-----")
 
 /** token 鍵登録の所持証明で署名する、末尾改行なしの LF 区切り 5 行。 */
 fun tokenKeyProofMessage(
@@ -52,15 +58,32 @@ fun keyIdToLong(keyId: String): Long {
     return java.lang.Long.parseUnsignedLong(clean, 16)
 }
 
+private data class ValidatedPublicKeyRing(
+    val ring: PGPPublicKeyRing,
+    val parsed: ParsedPublicKey,
+)
+
 /**
  * armored 公開鍵を 1 鍵リングとして読み、fingerprint / keyId / primary user id を返す。
- * 失効・期限切れ・署名不可（CAN_SIGN がない）しかない鍵リングは拒否する。
+ * 秘密鍵ブロックの混入、1 以外の鍵リング、失効・期限切れ・署名不可（CAN_SIGN がない）
+ * しかない鍵リングは拒否する。
  */
-fun parsePublicKey(armored: String): ParsedPublicKey {
-    val armorBlocks = Regex("-----BEGIN PGP PUBLIC KEY BLOCK-----").findAll(armored).count()
-    if (armorBlocks != 1) {
-        throw IllegalArgumentException("armored 公開鍵は 1 鍵リングである必要があります（$armorBlocks ブロック）")
-    }
+fun parsePublicKey(armored: String): ParsedPublicKey =
+    parseAndValidatePublicKey(armored).parsed
+
+/**
+ * 検証済みの公開鍵リングだけを BouncyCastle で再 armor 化した 1 ブロックを返す。
+ * 元の入力に余分なブロックが混ざっていても、サーバへ送る文字列には含まれない。
+ */
+fun rearmorPublicKey(armored: String): String {
+    val ring = parseAndValidatePublicKey(armored).ring
+    val out = ByteArrayOutputStream()
+    ArmoredOutputStream(out).use { armor -> ring.encode(armor) }
+    return out.toString(Charsets.UTF_8.name())
+}
+
+private fun parseAndValidatePublicKey(armored: String): ValidatedPublicKeyRing {
+    requirePublicKeyArmorOnly(armored)
     val factory = PGPObjectFactory(
         PGPUtil.getDecoderStream(armored.byteInputStream()),
         JcaKeyFingerprintCalculator(),
@@ -69,6 +92,8 @@ fun parsePublicKey(armored: String): ParsedPublicKey {
     var obj = factory.nextObject()
     while (obj != null) {
         when (obj) {
+            is PGPSecretKeyRing, is PGPSecretKeyRingCollection ->
+                throw IllegalArgumentException("秘密鍵ブロックは受け付けません")
             is PGPPublicKeyRingCollection -> rings += obj.keyRings.asSequence().toList()
             is PGPPublicKeyRing -> rings += obj
         }
@@ -88,7 +113,21 @@ fun parsePublicKey(armored: String): ParsedPublicKey {
     if (!signable) {
         throw IllegalArgumentException("署名可能な鍵（失効・期限切れでない）がありません")
     }
-    return ParsedPublicKey(fingerprint = fingerprint, keyId = keyId, primaryUserId = userId)
+    return ValidatedPublicKeyRing(
+        ring = ring,
+        parsed = ParsedPublicKey(fingerprint = fingerprint, keyId = keyId, primaryUserId = userId),
+    )
+}
+
+private fun requirePublicKeyArmorOnly(armored: String) {
+    if (armored.contains("PRIVATE KEY BLOCK") || armored.contains("SECRET KEY BLOCK")) {
+        throw IllegalArgumentException("秘密鍵ブロックは受け付けません")
+    }
+    val begins = ARMOR_BEGIN.findAll(armored).map { it.groupValues[1] }.toList()
+    val ends = ARMOR_END.findAll(armored).map { it.groupValues[1] }.toList()
+    if (begins != listOf("PUBLIC KEY BLOCK") || ends != listOf("PUBLIC KEY BLOCK")) {
+        throw IllegalArgumentException("armored 公開鍵は PUBLIC KEY BLOCK 1 個だけである必要があります")
+    }
 }
 
 private fun primaryUserId(master: PGPPublicKey): String {

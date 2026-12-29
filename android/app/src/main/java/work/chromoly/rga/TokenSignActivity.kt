@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import org.openintents.openpgp.util.OpenPgpApi
 import work.chromoly.rga.crypto.keyIdFromFingerprint
 import work.chromoly.rga.crypto.keyIdToLong
+import work.chromoly.rga.crypto.parseArmoredSignature
 import work.chromoly.rga.data.Api
 import work.chromoly.rga.ui.RgaTheme
 import work.chromoly.rga.ui.TokenProgressScreen
@@ -91,8 +92,10 @@ class TokenSignActivity : OpenPgpActivity() {
             val signature = signed.intent.getByteArrayExtra(OpenPgpApi.RESULT_DETACHED_SIGNATURE)
                 ?: throw IllegalStateException("OpenKeychain から署名を取得できませんでした")
             val armored = String(signature, Charsets.UTF_8)
-            if (!armored.contains("BEGIN PGP SIGNATURE")) {
-                throw IllegalStateException("署名が ASCII armored ではありません")
+            try {
+                parseArmoredSignature(armored)
+            } catch (e: IllegalArgumentException) {
+                throw IllegalStateException("OpenKeychain の署名が不正です: ${e.message}")
             }
             api.signArmored(requestId, armored)
             finishOk { putExtra(TokenFlowExtras.EXTRA_REQUEST_ID, requestId) }
