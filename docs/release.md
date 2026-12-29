@@ -4,7 +4,7 @@
 
 ## バージョニング
 
-- 版数の正本は `android/app/build.gradle.kts` の `versionName` と `versionCode`（現在 `0.4.0` / `17`）。
+- 版数の正本は `android/app/build.gradle.kts` の `versionName` と `versionCode`（現在 `0.5.0` / `18`）。
 - 次の箇所を同じ版数にそろえ、タグは `v<versionName>` にする。
   - `android/desktop/build.gradle.kts` の `rgaVersion` 既定値
 - 上げ方はセマンティックバージョニングに従う。互換性のない変更はメジャー、新機能はマイナー、修正のみはパッチ。`versionCode` はリリースのたびに必ず 1 増やす。
