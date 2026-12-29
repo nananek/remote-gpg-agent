@@ -286,6 +286,32 @@ func TestTokenKeyChallengeRejectsOtherDevice(t *testing.T) {
 	}
 }
 
+func TestTokenKeyRejectsPrivateKeyArmored(t *testing.T) {
+	env := newTokenKeyEnv(t)
+	c := env.h.webClient()
+	challengeID, nonce := ensureTokenKeyChallenge(t, env.h, c, env.devToken)
+	body := tokenRegisterBody(t, env.key, challengeID, nonce, "card", "")
+	// 所持証明は正しく付けても、秘密鍵 armored の登録は拒否する。
+	body["publicKeyArmored"] = env.key.secretArmored
+	resp, out := postTokenRegister(t, env.h, c, env.devToken, body)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("private key register: %d %v", resp.StatusCode, out)
+	}
+	if _, err := store.GetKeyByFingerprint(context.Background(), env.h.server.db, env.key.fpr); err == nil {
+		t.Fatal("private key must not be stored")
+	}
+	dev, err := store.GetDevice(context.Background(), env.h.server.db, env.devID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID := protocol.KeyIDFromFingerprint(env.key.fpr)
+	for _, id := range dev.KeyIDs {
+		if id == keyID {
+			t.Fatalf("rejected private key must not be added to device: %v", dev.KeyIDs)
+		}
+	}
+}
+
 func TestTokenKeyProofFailureConsumesChallenge(t *testing.T) {
 	env := newTokenKeyEnv(t)
 	h := env.h
@@ -459,6 +485,19 @@ func TestTokenKeyNotificationsSkipPushAndDiscordButSendFCM(t *testing.T) {
 	env := newTokenKeyEnv(t)
 	env.register(t, "card")
 	seedSubscription(t, env.h)
+	// 購読 credential の可視範囲に token 鍵を入れておく。notifyPush が誤って
+	// 呼ばれれば sendPush フックまで到達するので、抑止の確認が空振りしない。
+	keyID := protocol.KeyIDFromFingerprint(env.key.fpr)
+	if err := store.AttachEnvelope(context.Background(), env.h.server.db, protocol.Envelope{
+		CredentialID: "cred-a", KeyID: keyID,
+		HKDFSaltB64: "AA", IVB64: "BB", CiphertextB64: "CC",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	visible, err := store.KeyIDsForCredential(context.Background(), env.h.server.db, "cred-a")
+	if err != nil || !visible[keyID] {
+		t.Fatalf("push subscription credential must see token key: %v %v", visible, err)
+	}
 	env.h.server.cfg.DiscordWebhook = "https://discord.example/webhook"
 
 	pushCalls := make(chan string, 4)
@@ -522,7 +561,7 @@ func TestTokenKeyNotificationsSkipPushAndDiscordButSendFCM(t *testing.T) {
 		t.Fatalf("token key request must not send Web Push: %s", ep)
 	case payload := <-discordCalls:
 		t.Fatalf("token key request must not send Discord: %s", payload)
-	case <-time.After(150 * time.Millisecond):
+	case <-time.After(300 * time.Millisecond):
 	}
 }
 

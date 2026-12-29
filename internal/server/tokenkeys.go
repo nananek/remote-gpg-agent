@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
 
 	"github.com/nananek/remote-gpg-agent/internal/pgpverify"
 	"github.com/nananek/remote-gpg-agent/internal/protocol"
@@ -104,8 +105,13 @@ func (s *Server) handleRegisterTokenKey(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "challenge does not belong to this device")
 		return
 	}
-	el, err := openpgp.ReadArmoredKeyRing(strings.NewReader(in.PublicKeyArmored))
-	if err != nil || len(el) != 1 {
+	block, err := armor.Decode(strings.NewReader(in.PublicKeyArmored))
+	if err != nil || block.Type != openpgp.PublicKeyType {
+		writeError(w, http.StatusBadRequest, "publicKeyArmored must be a PGP PUBLIC KEY BLOCK")
+		return
+	}
+	el, err := openpgp.ReadKeyRing(block.Body)
+	if err != nil || len(el) != 1 || entityHasPrivateKey(el[0]) {
 		writeError(w, http.StatusBadRequest, "publicKeyArmored must contain exactly one public key")
 		return
 	}
@@ -146,6 +152,19 @@ func (s *Server) handleRegisterTokenKey(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, protocol.TokenKeyRegisterResponse{
 		KeyID: keyID, Fingerprint: fingerprint, Signer: protocol.SignerToken,
 	})
+}
+
+// entityHasPrivateKey は公開鍵としてだけ保存すべき Entity に秘密鍵材料が無いか確かめる。
+func entityHasPrivateKey(e *openpgp.Entity) bool {
+	if e.PrivateKey != nil {
+		return true
+	}
+	for _, sk := range e.Subkeys {
+		if sk.PrivateKey != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // truncateRunes は UTF-8 の文字単位で max 文字に切詰める。
