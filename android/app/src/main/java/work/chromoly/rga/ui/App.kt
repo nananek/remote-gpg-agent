@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import work.chromoly.rga.Approver
 import work.chromoly.rga.data.PendingRequest
+import work.chromoly.rga.data.StoredTokenKey
 import work.chromoly.rga.sanitizePreview
 import java.time.Duration
 import java.time.Instant
@@ -63,8 +64,11 @@ fun RgaApp(vm: Approver, onEnroll: () -> Unit) {
                 Approver.Phase.NeedsServer -> ServerScreen(vm)
                 Approver.Phase.NeedsEnrollment -> EnrollmentScreen(vm, onEnroll)
                 Approver.Phase.Locked -> LockedScreen(vm)
-                Approver.Phase.Unlocked ->
-                    if (state.settingsOpen) NotificationScreen(vm) else RequestScreen(vm)
+                Approver.Phase.Unlocked -> when {
+                    state.settingsOpen -> NotificationScreen(vm)
+                    state.keysOpen -> KeysScreen(vm)
+                    else -> RequestScreen(vm)
+                }
             }
         }
     }
@@ -306,6 +310,60 @@ private fun LockedScreen(vm: Approver) {
 }
 
 @Composable
+private fun KeysScreen(vm: Approver) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).then(PagePadding),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("鍵", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Pwa.Text)
+                Muted("vault 鍵 ${state.keyCount} 個")
+            }
+            QuietButton("戻る") { vm.closeKeys() }
+        }
+        if (state.error != null) {
+            ErrorLine(state.error!!) { vm.dismissError() }
+        }
+        if (state.notice != null) {
+            Muted(state.notice!!)
+        }
+        Card {
+            Text(
+                "セキュリティキー（OpenPGP カード）",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Pwa.Text,
+            )
+            Spacer(Modifier.height(6.dp))
+            Muted("OpenKeychain（nananek フォーク）で、カード内の鍵を token 鍵としてサーバに登録します。秘密鍵は端末に保存されません。")
+            Spacer(Modifier.height(14.dp))
+            if (state.tokenKeys.isEmpty()) {
+                Muted("まだ登録されていません。")
+            } else {
+                state.tokenKeys.forEachIndexed { index, key ->
+                    if (index > 0) Spacer(Modifier.height(12.dp))
+                    Text(
+                        sanitizePreview(key.label.ifEmpty { "セキュリティキー" }),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Pwa.Text,
+                    )
+                    Muted("fingerprint 下 16 桁: ${key.fingerprint.takeLast(16).uppercase()}", mono = true)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            PrimaryButton(
+                if (state.tokenRegisterRequested) "OpenKeychain を開いています…" else "セキュリティキーを追加",
+                { vm.requestTokenRegistration() },
+                enabled = !state.tokenRegisterRequested && !state.busy && state.signingId == null,
+            )
+        }
+    }
+}
+
+@Composable
 private fun NotificationScreen(vm: Approver) {
     val state by vm.state.collectAsStateWithLifecycle()
     val push = state.push
@@ -387,6 +445,7 @@ private fun RequestScreen(vm: Approver) {
                 )
                 Muted("登録済み: ${state.keyCount} 鍵")
             }
+            QuietButton("鍵") { vm.openKeys() }
             QuietButton("通知") { vm.openSettings() }
             QuietButton("ロック") { vm.lock() }
         }
@@ -423,11 +482,18 @@ private fun RequestScreen(vm: Approver) {
                         item(key = "loading") { LoadingRequests(state.requests.size) }
                     }
                     items(state.requests, key = { it.id }) { req ->
+                        val tokenKey = remember(req.keyFingerprint, state.tokenKeys) {
+                            state.tokenKeys.firstOrNull {
+                                it.fingerprint.equals(req.keyFingerprint, ignoreCase = true)
+                            }
+                        }
                         RequestCard(
                             vm,
                             req,
+                            tokenKey = tokenKey,
                             signing = state.signingId == req.id,
-                            busy = state.busy || state.signPending != null || state.signingId != null,
+                            busy = state.busy || state.signPending != null || state.signingId != null ||
+                                state.tokenSignPending != null,
                             now = now,
                         )
                     }
@@ -461,7 +527,19 @@ private fun LoadingRequests(count: Int) {
 }
 
 @Composable
-private fun RequestCard(vm: Approver, req: PendingRequest, signing: Boolean, busy: Boolean, now: Instant) {
+private fun RequestCard(
+    vm: Approver,
+    req: PendingRequest,
+    tokenKey: StoredTokenKey?,
+    signing: Boolean,
+    busy: Boolean,
+    now: Instant,
+) {
+    val previewSize = remember(req.dataPreviewB64) {
+        if (req.dataPreviewB64.isEmpty()) 0 else runCatching {
+            android.util.Base64.decode(req.dataPreviewB64, android.util.Base64.DEFAULT).size
+        }.getOrDefault(0)
+    }
     Card {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
@@ -510,9 +588,25 @@ private fun RequestCard(vm: Approver, req: PendingRequest, signing: Boolean, bus
             Text(sanitizePreview(req.description), fontSize = 17.sp, lineHeight = 26.sp, color = Pwa.Text)
         }
         PreviewBlock(req)
-        if (req.mode != "digest") {
+        if (req.mode == "data") {
+            if (!req.dataAvailable) {
+                Spacer(Modifier.height(12.dp))
+                Warn("この data モードの要求には本文がありません。内容は確認できないため署名できません。")
+            }
+            if (req.dataPreviewB64.isEmpty() || previewSize == 0) {
+                Spacer(Modifier.height(12.dp))
+                Warn("プレビューがないため、内容は確認できません。内容を確認してから承認してください。")
+            } else if (req.dataSize > previewSize) {
+                Spacer(Modifier.height(12.dp))
+                Warn("大きいデータのため、内容の全体は端末で確認できません（先頭 ${sizeLabel(previewSize)} のみ）。")
+            }
+            if (tokenKey == null) {
+                Spacer(Modifier.height(12.dp))
+                Warn("この data モードの要求は、この端末に登録したセキュリティキー（token 鍵）と一致しません。署名しません。")
+            }
+        } else if (req.mode != "digest") {
             Spacer(Modifier.height(12.dp))
-            Warn("data モードの要求です。このアプリは未対応なので拒否してください。")
+            Warn("未知のモードの要求です（${sanitizePreview(req.mode)}）。署名できません。")
         } else if (!req.dataAvailable) {
             Spacer(Modifier.height(12.dp))
             Warn("大きいデータのため、内容は端末に届いていません（digest のみ）。")
@@ -522,10 +616,19 @@ private fun RequestCard(vm: Approver, req: PendingRequest, signing: Boolean, bus
         }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val canApprove = when (req.mode) {
+                "digest" -> true
+                "data" -> tokenKey != null && req.dataAvailable
+                else -> false
+            }
             PrimaryButton(
-                if (signing) "署名しています..." else "承認",
+                when {
+                    signing -> "署名しています..."
+                    req.mode == "data" -> "承認（セキュリティキー）"
+                    else -> "承認"
+                },
                 { vm.requestSign(req) },
-                enabled = !busy && req.mode == "digest",
+                enabled = !busy && canApprove,
                 modifier = Modifier.weight(1f),
             )
             PlainButton(
@@ -563,6 +666,7 @@ private fun PreviewBlock(req: PendingRequest) {
                 .take(16).joinToString(" ") { "%02x".format(it) }
         }.getOrDefault("")
     }
+    val isData = req.mode == "data"
     if (req.preview.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
         Muted(sanitizePreview(req.preview))
@@ -571,10 +675,26 @@ private fun PreviewBlock(req: PendingRequest) {
         Spacer(Modifier.height(8.dp))
         Muted("data SHA-256: ${req.dataSha256}", mono = true)
     }
+    if (isData && req.dataSize > 0) {
+        Spacer(Modifier.height(4.dp))
+        Muted("サイズ: ${sizeLabel(req.dataSize)}")
+    }
     when {
+        bytes == null -> {
+            if (isData) {
+                Spacer(Modifier.height(8.dp))
+                Muted("プレビューはありません。内容は確認できません。")
+            } else if (hex.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Muted("OpenPGP 署名 digest 先頭: $hex …", mono = true)
+            }
+        }
         binary -> {
             Spacer(Modifier.height(8.dp))
-            Muted("${sizeLabel(req.dataSize)} のバイナリです。中身は表示しません。")
+            Muted(
+                if (isData) "${sizeLabel(req.dataSize)} のバイナリです。内容は表示できません（確認できません）。"
+                else "${sizeLabel(req.dataSize)} のバイナリです。中身は表示しません。",
+            )
             if (hex.isNotEmpty()) Muted("OpenPGP 署名 digest 先頭: $hex …", mono = true)
         }
         body.isNotEmpty() -> {
@@ -599,7 +719,11 @@ private fun PreviewBlock(req: PendingRequest) {
             if (lineCount > 8 || req.dataSize > 4096) {
                 QuietButton(if (expanded) "閉じる" else "もっと見る") { expanded = !expanded }
             }
-            if (req.dataSize > 4096) {
+            if (isData) {
+                if (bytes.size < req.dataSize) {
+                    Muted("… 先頭 ${sizeLabel(bytes.size)} のみ表示（全体は確認できません / ${sizeLabel(req.dataSize)}）")
+                }
+            } else if (req.dataSize > 4096) {
                 Muted("… 先頭 4KB のみ（全文は PWA で確認できます / ${sizeLabel(req.dataSize)}）")
             }
         }

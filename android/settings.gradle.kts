@@ -32,6 +32,7 @@ dependencyResolutionManagement {
 rootProject.name = "rga-android"
 
 include(":app")
+include(":openpgp-api")
 
 include(":shared")
 include(":desktop")
