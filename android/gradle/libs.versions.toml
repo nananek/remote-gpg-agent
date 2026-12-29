@@ -3,6 +3,7 @@ agp = "9.5.3"
 kotlin = "2.4.21"
 androidxCore = "1.19.1"
 activityCompose = "1.13.0"
+fragment = "1.9.2"
 lifecycle = "2.11.1"
 composeBom = "2026.09.00"
 coroutines = "1.11.0"
@@ -20,6 +21,7 @@ composeMultiplatform = "1.13.0"
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
