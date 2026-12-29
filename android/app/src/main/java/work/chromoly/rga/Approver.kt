@@ -19,6 +19,7 @@ import work.chromoly.rga.crypto.Pgp
 import work.chromoly.rga.crypto.StoredDevice
 import work.chromoly.rga.data.Api
 import work.chromoly.rga.data.PendingRequest
+import work.chromoly.rga.data.StoredTokenKey
 import java.security.KeyPair
 import javax.crypto.Cipher
 
@@ -60,10 +61,19 @@ class Approver(app: Application) : AndroidViewModel(app) {
         val signPending: PendingRequest? = null,
         /** 署名 API を呼んでいる要求。このカードだけを止める。 */
         val signingId: String? = null,
+        /** OpenKeychain のセキュリティキーで登録した token 鍵（秘密ではない）。 */
+        val tokenKeys: List<StoredTokenKey> = emptyList(),
+        /** 鍵一覧画面を開いているか。 */
+        val keysOpen: Boolean = false,
+        /** Activity に token 鍵の登録を頼む合図。 */
+        val tokenRegisterRequested: Boolean = false,
+        /** Activity に token 鍵での署名を頼む合図。 */
+        val tokenSignPending: PendingRequest? = null,
     )
 
     private val prefs = app.getSharedPreferences("rga", Application.MODE_PRIVATE)
     private val store = DeviceStore(app)
+    private val tokenStore = TokenKeyStore(app)
     private val json = Json { ignoreUnknownKeys = true }
 
     private val savedUrl = prefs.getString(KEY_URL, "").orEmpty()
@@ -75,6 +85,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 store.hasEnrollment() -> Phase.Locked
                 else -> Phase.NeedsEnrollment
             },
+            tokenKeys = tokenStore.list(),
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -88,6 +99,8 @@ class Approver(app: Application) : AndroidViewModel(app) {
     private val resolved = mutableSetOf<String>()
 
     init {
+        // 前回のプロセス終了などで残った OpenKeychain 用の一時ファイルを掃除する。
+        TokenCache.cleanupAll(app)
         if (savedUrl.isNotEmpty()) {
             Api.warmup(savedUrl)
             api = Api(savedUrl)
@@ -255,6 +268,9 @@ class Approver(app: Application) : AndroidViewModel(app) {
             notice = null,
             unlockRequested = false,
             signPending = null,
+            signingId = null,
+            tokenSignPending = null,
+            tokenRegisterRequested = false,
         )
     }
 
@@ -273,6 +289,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
                 unlockRequested = false,
                 signPending = null,
                 signingId = null,
+                tokenSignPending = null,
                 error = message,
             )
             return
@@ -281,6 +298,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
             unlockRequested = false,
             signPending = null,
             signingId = null,
+            tokenSignPending = null,
             error = message,
         )
     }
@@ -326,14 +344,27 @@ class Approver(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** 承認ボタン。署名は生体認証の後で行う（前面に置かれただけでは署名できない）。 */
+    /** 承認ボタン。digest は生体認証の後、data（token 鍵）は TokenSignActivity で署名する。 */
     fun requestSign(request: PendingRequest) {
-        if (_state.value.busy || _state.value.signPending != null || _state.value.signingId != null) return
-        if (request.mode != "digest") {
-            _state.value = _state.value.copy(error = "この要求は data モードです（このアプリは未対応）")
-            return
+        if (_state.value.busy || _state.value.signPending != null ||
+            _state.value.signingId != null || _state.value.tokenSignPending != null
+        ) return
+        when (request.mode) {
+            "digest" -> _state.value = _state.value.copy(signPending = request, error = null)
+            "data" -> {
+                val tokenKey = tokenStore.find(request.keyFingerprint)
+                if (tokenKey == null) {
+                    _state.value = _state.value.copy(
+                        error = "この data モードの要求は、この端末に登録したセキュリティキー（token 鍵）と一致しません。署名しません。",
+                    )
+                    return
+                }
+                _state.value = _state.value.copy(tokenSignPending = request, error = null, notice = null)
+            }
+            else -> {
+                _state.value = _state.value.copy(error = "未知の署名モードです（${request.mode}）")
+            }
         }
-        _state.value = _state.value.copy(signPending = request, error = null)
     }
 
     fun signCancelled() {
@@ -342,6 +373,68 @@ class Approver(app: Application) : AndroidViewModel(app) {
 
     fun signFailed(message: String) {
         _state.value = _state.value.copy(signPending = null, error = message)
+    }
+
+    /** TokenRegisterActivity / TokenSignActivity に渡すサーバ URL と Bearer。 */
+    fun tokenFlowCredentials(): Pair<String, String>? {
+        val url = _state.value.serverUrl.takeIf { it.isNotEmpty() } ?: return null
+        val bearer = api?.token?.takeIf { it.isNotEmpty() } ?: return null
+        return url to bearer
+    }
+
+    fun openKeys() {
+        _state.value = _state.value.copy(keysOpen = true, settingsOpen = false, error = null, notice = null)
+    }
+
+    fun closeKeys() {
+        _state.value = _state.value.copy(keysOpen = false)
+    }
+
+    /** 鍵画面の「セキュリティキーを追加」。Activity 側で OpenKeychain の有無を確認して起動する。 */
+    fun requestTokenRegistration() {
+        if (_state.value.phase != Phase.Unlocked || _state.value.busy) return
+        if (_state.value.tokenRegisterRequested) return
+        if (tokenFlowCredentials() == null) {
+            _state.value = _state.value.copy(error = "解錠してから、もう一度お試しください")
+            return
+        }
+        _state.value = _state.value.copy(tokenRegisterRequested = true, error = null, notice = null)
+    }
+
+    fun onTokenRegisterLaunched() {
+        _state.value = _state.value.copy(tokenRegisterRequested = false)
+    }
+
+    fun onTokenRegisterResult(ok: Boolean, message: String?) {
+        _state.value = _state.value.copy(
+            tokenRegisterRequested = false,
+            tokenKeys = tokenStore.list(),
+            notice = if (ok) "セキュリティキーを登録しました" else null,
+            error = if (ok) null else (message ?: "セキュリティキーの登録に失敗しました"),
+        )
+    }
+
+    fun onTokenSignLaunched(requestId: String) {
+        _state.value = _state.value.copy(tokenSignPending = null, signingId = requestId)
+    }
+
+    fun onTokenSignResult(requestId: String, ok: Boolean, message: String?) {
+        if (ok) {
+            resolved += requestId
+            _state.value = _state.value.copy(
+                signingId = if (_state.value.signingId == requestId) null else _state.value.signingId,
+                tokenSignPending = null,
+                requests = _state.value.requests.filter { it.id != requestId },
+                notice = "セキュリティキーで署名しました",
+                error = null,
+            )
+        } else {
+            _state.value = _state.value.copy(
+                signingId = if (_state.value.signingId == requestId) null else _state.value.signingId,
+                tokenSignPending = null,
+                error = message ?: "セキュリティキーでの署名に失敗しました",
+            )
+        }
     }
 
     /** 生体認証が通った Cipher で鍵を開き、その場で署名して閉じる。 */
@@ -484,7 +577,7 @@ class Approver(app: Application) : AndroidViewModel(app) {
     }
 
     fun openSettings() {
-        _state.value = _state.value.copy(settingsOpen = true)
+        _state.value = _state.value.copy(settingsOpen = true, keysOpen = false)
         refreshPush()
     }
 

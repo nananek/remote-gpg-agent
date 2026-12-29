@@ -1,6 +1,7 @@
 package work.chromoly.rga
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -10,6 +11,7 @@ import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -29,6 +31,29 @@ import javax.crypto.Cipher
 class MainActivity : FragmentActivity() {
     private val vm: Approver by viewModels()
     private val store by lazy { DeviceStore(applicationContext) }
+    private var pendingTokenSignId: String? = null
+
+    private val tokenRegisterLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val ok = result.resultCode == Activity.RESULT_OK
+        val message = result.data?.getStringExtra(TokenFlowExtras.EXTRA_ERROR)
+        vm.onTokenRegisterResult(ok, message)
+    }
+
+    private val tokenSignLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val requestId = result.data?.getStringExtra(TokenFlowExtras.EXTRA_REQUEST_ID)
+            ?: pendingTokenSignId
+            ?: ""
+        pendingTokenSignId = null
+        if (requestId.isNotEmpty()) {
+            val ok = result.resultCode == Activity.RESULT_OK
+            val message = result.data?.getStringExtra(TokenFlowExtras.EXTRA_ERROR)
+            vm.onTokenSignResult(requestId, ok, message)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +80,12 @@ class MainActivity : FragmentActivity() {
                 }
                 LaunchedEffect(state.signPending) {
                     state.signPending?.let { promptSign(it) }
+                }
+                LaunchedEffect(state.tokenRegisterRequested) {
+                    if (state.tokenRegisterRequested) launchTokenRegistration()
+                }
+                LaunchedEffect(state.tokenSignPending) {
+                    state.tokenSignPending?.let { launchTokenSign(it) }
                 }
                 RgaApp(vm, onEnroll = { startEnrollment() })
             }
@@ -92,6 +123,52 @@ class MainActivity : FragmentActivity() {
         val dot = fragment.indexOf('.')
         if (dot <= 0 || dot == fragment.length - 1) return
         vm.onDevicePaired(fragment.substring(0, dot), fragment.substring(dot + 1))
+    }
+
+    private fun launchTokenRegistration() {
+        val creds = vm.tokenFlowCredentials()
+        vm.onTokenRegisterLaunched()
+        if (creds == null) {
+            vm.onTokenRegisterResult(false, "解錠状態が失われました。もう一度解錠してからお試しください")
+            return
+        }
+        val status = OpenKeychainCompat.resolve(this)
+        if (!status.ok) {
+            vm.onTokenRegisterResult(false, status.message)
+            return
+        }
+        val intent = Intent(this, TokenRegisterActivity::class.java)
+            .putExtra(TokenFlowExtras.EXTRA_SERVER_URL, creds.first)
+            .putExtra(TokenFlowExtras.EXTRA_TOKEN, creds.second)
+        runCatching { tokenRegisterLauncher.launch(intent) }
+            .onFailure { vm.onTokenRegisterResult(false, it.message ?: "登録画面を開けませんでした") }
+    }
+
+    private fun launchTokenSign(request: work.chromoly.rga.data.PendingRequest) {
+        val creds = vm.tokenFlowCredentials()
+        if (creds == null) {
+            vm.onTokenSignResult(request.id, false, "解錠状態が失われました。もう一度操作してください")
+            return
+        }
+        val status = OpenKeychainCompat.resolve(this)
+        if (!status.ok) {
+            vm.onTokenSignResult(request.id, false, status.message)
+            return
+        }
+        pendingTokenSignId = request.id
+        vm.onTokenSignLaunched(request.id)
+        val intent = Intent(this, TokenSignActivity::class.java)
+            .putExtra(TokenFlowExtras.EXTRA_SERVER_URL, creds.first)
+            .putExtra(TokenFlowExtras.EXTRA_TOKEN, creds.second)
+            .putExtra(TokenFlowExtras.EXTRA_REQUEST_ID, request.id)
+            .putExtra(TokenFlowExtras.EXTRA_FINGERPRINT, request.keyFingerprint)
+            .putExtra(TokenFlowExtras.EXTRA_DATA_SIZE, request.dataSize)
+            .putExtra(TokenFlowExtras.EXTRA_DATA_SHA256, request.dataSha256)
+        runCatching { tokenSignLauncher.launch(intent) }
+            .onFailure {
+                pendingTokenSignId = null
+                vm.onTokenSignResult(request.id, false, it.message ?: "署名画面を開けませんでした")
+            }
     }
 
     private fun startEnrollment() {

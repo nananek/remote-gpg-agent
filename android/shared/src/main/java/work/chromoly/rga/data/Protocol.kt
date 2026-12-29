@@ -16,6 +16,8 @@ data class KeyMeta(
     val fingerprint: String,
     val label: String = "",
     val publicKeyArmored: String = "",
+    /** 鍵の種類。vault 鍵は空、OpenKeychain のセキュリティキーは "token"。 */
+    val signer: String = "",
 )
 
 @Serializable
@@ -80,7 +82,39 @@ data class Registered(val credentialId: String)
 data class SignedResult(
     val status: String = "",
     val signatureB64: String? = null,
+    val signatureArmored: String? = null,
     val deniedReason: String? = null,
+)
+
+@Serializable
+data class TokenKeyChallenge(
+    val challengeId: String,
+    val nonceB64: String,
+    val expiresAt: String = "",
+)
+
+@Serializable
+data class TokenKeyRegisterRequest(
+    val challengeId: String,
+    val label: String,
+    val publicKeyArmored: String,
+    val proofArmored: String,
+)
+
+@Serializable
+data class TokenKeyInfo(
+    val keyId: String = "",
+    val fingerprint: String = "",
+    val signer: String = "token",
+    val label: String = "",
+)
+
+/** 端末に保存する token 鍵の情報。秘密ではないので暗号化 blob には混ぜない。 */
+@Serializable
+data class StoredTokenKey(
+    val fingerprint: String,
+    val keyId: String,
+    val label: String = "",
 )
 
 /** envelope を開けて出てくる JSON（PWA の seal() と同じ形）。 */

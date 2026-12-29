@@ -213,6 +213,10 @@ F-Droid には 0.1.0 を置いてある。サーバ側に `RGA_ANDROID_ORIGINS` 
 `/.well-known/assetlinks.json` の設定が入っていないとパスキーでログインできない
 （[docs/deploy.md](docs/deploy.md) §9）。
 
+Android アプリは vault 鍵の digest 署名に加えて、`nananek/open-keychain` フォーク +
+OpenPGP カード（セキュリティキー）の token 鍵で `mode=data` を detached 署名できる
+（[docs/android.md](docs/android.md) §セキュリティキー）。
+
 ## PWA の使い方
 
 1. `https://<host>.<tailnet>.ts.net` を開く（ホーム画面に追加しておく）。

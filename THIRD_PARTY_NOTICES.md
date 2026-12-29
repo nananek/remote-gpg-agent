@@ -22,6 +22,23 @@ OpenPGP.js を差し替える場合は `web/package.json` の依存を変更し�
 リポジトリの手順（`make web`）で `web/dist` を再生成してください。
 アプリ側のソース、ビルド設定、lockfile はすべてこのリポジトリに含まれています。
 
+## OpenPGP API（Android）
+
+- コンポーネント: `open-keychain/openpgp-api` のクライアント API の一部
+  （`OpenPgpApi.java`、`OpenPgpServiceConnection.java`、`ParcelFileDescriptorUtil.java`、
+  `OpenPgpError.java`、`OpenPgpSignatureResult.java`、`OpenPgpDecryptionResult.java`、
+  `OpenPgpMetadata.java`、`AutocryptPeerUpdate.java`、`OpenPgpUtils.java` と AIDL 2 本）
+- ライセンス: Apache-2.0
+- 同梱場所: `android/openpgp-api/`（`:openpgp-api` モジュール）
+- 出典: <https://github.com/open-keychain/openpgp-api>
+- コミット: `f91db6be300e8a777c49bbcb8ad0b3a9a583ef08`
+  （`nananek/open-keychain` の `extern/openpgp-api-lib` submodule と同内容）
+- ライセンス全文: [android/openpgp-api/LICENSE](android/openpgp-api/LICENSE)
+  （Apache-2.0 の全文は [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt) にもあります）
+
+JitPack / Maven からは取得せず、上記コミットのファイルを必要な分だけ同梱しています。
+同梱ファイルの一覧は [android/openpgp-api/README.md](android/openpgp-api/README.md) を参照してください。
+
 ## Go の依存関係
 
 Go の依存関係は `vendor/` にソースとライセンス全文を同梱しています。

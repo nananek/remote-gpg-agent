@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <queries>
+        <package android:name="org.sufficientlysecure.keychain" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
@@ -29,6 +33,18 @@
                 <data android:scheme="work.chromoly.rga" android:host="paired" />
             </intent-filter>
         </activity>
+
+        <!-- OpenKeychain の鍵選択・API 許可・カード操作をまたぐ token 登録と署名。 -->
+        <activity
+            android:name=".TokenRegisterActivity"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.Rga" />
+        <activity
+            android:name=".TokenSignActivity"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.Rga" />
 
         <service
             android:name=".push.RgaMessagingService"

@@ -2,6 +2,7 @@ package work.chromoly.rga.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import work.chromoly.rga.crypto.B64
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
@@ -14,7 +15,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
@@ -144,6 +148,99 @@ class Api(baseUrl: String, private val clientName: String = "android") {
         client.newCall(b.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw ApiException("HTTP ${resp.code}", resp.code)
             resp.body.bytes()
+        }
+    }
+
+    /**
+     * token 鍵（OpenKeychain のセキュリティキー）の登録チャレンジを取る。
+     */
+    suspend fun tokenKeyChallenge(): TokenKeyChallenge =
+        json.decodeFromString(call("POST", "/api/v1/token-keys/challenge", "{}"))
+
+    /**
+     * OpenKeychain で作った公開鍵と、チャレンジへの detached 署名をサーバへ登録する。
+     */
+    suspend fun registerTokenKey(
+        challengeId: String,
+        label: String,
+        publicKeyArmored: String,
+        proofArmored: String,
+    ): TokenKeyInfo {
+        val payload = json.encodeToString(
+            TokenKeyRegisterRequest.serializer(),
+            TokenKeyRegisterRequest(
+                challengeId = challengeId,
+                label = label,
+                publicKeyArmored = publicKeyArmored,
+                proofArmored = proofArmored,
+            ),
+        )
+        return json.decodeFromString(call("POST", "/api/v1/token-keys", payload))
+    }
+
+    /** data モードの要求に対する armored detached 署名を送る。 */
+    suspend fun signArmored(id: String, signatureArmored: String): SignedResult {
+        val payload = json.encodeToString(
+            kotlinx.serialization.json.JsonObject.serializer(),
+            kotlinx.serialization.json.buildJsonObject {
+                put("signatureArmored", kotlinx.serialization.json.JsonPrimitive(signatureArmored))
+            },
+        )
+        return json.decodeFromString(call("POST", "/api/v1/requests/$id/sign", payload))
+    }
+
+    /**
+     * data モードの要求本体を dest へストリーミングし、サイズと SHA-256 を検算する。
+     * 不一致なら例外を投げ、書きかけの dest は残さない。
+     */
+    suspend fun requestDataToFile(
+        id: String,
+        dest: File,
+        expectedSize: Int,
+        expectedSha256: String,
+    ) = withContext(Dispatchers.IO) {
+        dest.parentFile?.mkdirs()
+        val b = request("/api/v1/requests/$id/data")
+        try {
+            client.newCall(b.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val text = resp.body.string()
+                    val msg = runCatching {
+                        json.parseToJsonElement(text).let { el ->
+                            (el as? kotlinx.serialization.json.JsonObject)
+                                ?.get("error")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content
+                        }
+                    }.getOrNull()
+                    throw ApiException(msg ?: "HTTP ${resp.code}", resp.code)
+                }
+                val digest = MessageDigest.getInstance("SHA-256")
+                var total = 0L
+                resp.body.byteStream().use { input ->
+                    FileOutputStream(dest).use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            total += n
+                            digest.update(buf, 0, n)
+                            output.write(buf, 0, n)
+                        }
+                    }
+                }
+                if (total != expectedSize.toLong()) {
+                    throw IOException(
+                        "要求のデータ長が一致しません（期待 $expectedSize、実際 $total）",
+                    )
+                }
+                val actual = B64.hex(digest.digest())
+                if (expectedSha256.isEmpty() || !actual.equals(expectedSha256.trim(), ignoreCase = true)) {
+                    throw IOException("要求のデータの SHA-256 が一致しません")
+                }
+            }
+        } catch (e: Throwable) {
+            runCatching { dest.delete() }
+            throw e
         }
     }
 
